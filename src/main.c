@@ -1239,7 +1239,6 @@ void knad(const char *character) { // Know About (The) Details
             printf(" cpu:%s", CPUType);
             print(" date:");
             date();
-            printf(" %s", branch);
         }
         else if (pointer[1] == 'b') { // Build, branch
             print(build);
