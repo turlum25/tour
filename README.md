@@ -55,7 +55,8 @@ strpeek               - Displays sector bytes in text (512 bytes, same usage as 
 strpeek               - Edits sector bytes in text (512 bytes, same usage as poke)
 
 echo                  - Repeats text (usage: echo TEXT)
-time                  - Shows time since boot in seconds
+time                  - Shows time from RTC in seconds
+date                  - RTC-seconds formatted to UNIX epoch time (Starts from 1970-1-1)
 sleep                 - Wait for specific time
 clear                 - Clear screen
 
