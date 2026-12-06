@@ -329,7 +329,12 @@ void help() {
     printcol("bcol    - change background of console\n", WHITE);
     printcol("tcol    - black instead of white text\n", WHITE);
     printcol("knad    - information about kernel\n", WHITE);
-    printcol("pxl     - mess around with framebuffer", WHITE);
+    printcol("pxl     - mess around with framebuffer\n", WHITE);
+    print("shrek   - shrek\n");
+    print("view    - set .raw image as background, view file.raw [x] [y] [center] e.g view bob.raw 640 480\n");
+    print("run     - run elf32 .elf files in ring-0\n");
+    print("date    - Show date in UNIX epoch time\n");
+    print("pci     - Show connected PCI devices");
     printcol("\nreboot  - reboot computer [WARNING: triple faulter]\n", VGA_COLOR_WHITE);
 }
 void echo(const char *buffer) {
@@ -824,7 +829,6 @@ int initproc() {
 
     print_uint(pmm_get_free_page_count());
     print_text(" free physical pages\n");
-    print("Millisecond sleep test: 1 second");
     //msleep(1000);
     return 0;
 }
@@ -1232,6 +1236,10 @@ void knad(const char *character) { // Know About (The) Details
             print(" ");
             VERSION(VGA_WHITE);
             printf(" %s", build);
+            printf(" cpu:%s", CPUType);
+            print(" date:");
+            date();
+            printf(" %s", branch);
         }
         else if (pointer[1] == 'b') { // Build, branch
             print(build);
@@ -1516,6 +1524,8 @@ void kernel_main(void) {
     static uint8_t PYTHON = 0; // Re: used for WASM now. Too lazy to replace
                                // Re2: shrek.
     static uint8_t IMG = 0;
+    static uint8_t DATE = 0;
+    static uint8_t PCI = 0;
 
     initproc();
     printcol("\nType 'help' for a list of commands.", VGA_COLOR_GREEN);
@@ -1575,6 +1585,8 @@ void kernel_main(void) {
         str(buff, "halt", HALT);
         str(buff, "shrek", PYTHON);
         IMG = strings_match(buff, "view") || StringPrefixMatch(buff, "view ");
+        str(buff, "date", DATE);
+        str(buff, "pci", PCI);
         
 
         if (HELP != 0) { help(); }
@@ -1606,6 +1618,8 @@ void kernel_main(void) {
         else if (HALT != 0) {halt("User decided to halt system");}
         else if (PYTHON != 0) {shrek();}
         else if (IMG != 0) {view(buff);}
+        else if (DATE != 0) {date();}
+        else if (PCI != 0) {pci();}
 
         else if (buff[0] == '\0') {print("\n");}
         else { 
