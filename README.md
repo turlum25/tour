@@ -3,7 +3,7 @@
   <img width="350" height="332.5" alt="Frame 15" src="https://github.com/user-attachments/assets/28257ebd-0480-4a95-a9fc-945c4d311126" />
 
 <p align="center">
-  Of course the code worsens your posture
+  The code is always terrible, just like you
 </p>
 
 # What is TOUR?
@@ -18,10 +18,14 @@ Re: Everything other than main.c is practically not spaghetti code.
 - Detect total RAM and how much RAM is taken
 - Detect and write username and hostname in disk (Username: sector 10, hostname: sector 9)
 - Look cool and haxxor moed. And like your usual Hackintosh. Haha apple.. no wait apple don't sue me please
+- Run ELF32 apps!
+- Has PCI support
+- Absolutely no PIC support. We use RTC here.
+- Probably be your therapist.
 
 # Minimum specs to run TOUR
 
-- 4MB (GRUB version) / 1,005KB (GRUB-less version) RAM
+- 4 MEGABYTES of RAM! 
 - Intel i486 (always locked here. who uses a 386)
 
 # Building TOUR
@@ -35,8 +39,7 @@ First off, you need:
 
 How to compile:
 - CD to your TOUR folder.
-- Run command: `make` to make GRUB-less version, `make grub` to make the GRUB version (in case you are not a psychopath and compile it yourself)
-- To run command, run `make run` / `make grubrun` (use `make makedisk`, then `make rundisk`/`make grub-rundisk` to run with SATA R/W support). For deleting the OS IMG, ISO and the .o files, run `make clean`.
+- Run `python3 compile.py`, it'll help you. What are you, a manual psycho? If yes, there are a bunch of Makefiles in /src, /testprog, and /tlibc/testprog. Enjoy. 
 
 # Commands
 
@@ -63,6 +66,11 @@ read                  - Read contents of files in text. Basically CAT
 bob                   - bob
 coffee                - Code 418
 
+shrek                 - shrek
+view                  - Set .raw file as terminal background. Usage: view image.raw 640 480 [center]
+
+run                   - Run .elf application in ring0 (ELF32)
+
 knad                  - Details about the kernel. Usage: knad [-a][-b][-n][-v]
 
 reboot                - Reboot system (might shut down in certain VMs e.g VirtualBox)
@@ -87,15 +95,19 @@ Oh yes it can! TOUR runs really well in my laptop (Xiaomi Notebook Air 13.3 2016
 
 But there is obviously a catch: My terrible bootloader obviously will never work for real silicon. So, simply use the GRUB version.
 
+# "Oh, where's program support? I'll cry and scream if you don't have it!"
+
+Shut up. And yes, TOUR now has the most garbage ELF32 support known to man! It even has its own libc which i made in like, 2 minutes max, and it works! Don't loop your programs or you're stuck, kids
+
 # Common questions
 
 - Wen eta better TOUR bootloadr?
 
-Never. Use GRUB if you wanna.
+Never. Use GRUB, that thing no work
 
 - Does it run Doom yet?
 
-It can't even run programs, what do you think?
+It can't even run programs well, what do you think?
 
 - Why can't it run on lower hardware specs?
 
@@ -103,7 +115,7 @@ It's not like I'm managing NetBSD myself, you know. Either you're challenging me
 
 # Special thanks
 - gkostka for lwext4
-- erincandescent for elfload
+- loren-wastaken: Alder kernel base thing. I only borrowed your drivers and tortured your kernel, and yes we have a shell in kernel but taht can be disabled
 - My brain for not being a pea
 
 
