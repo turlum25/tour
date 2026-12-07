@@ -54,9 +54,6 @@ Note from dev:
 #include "fb.h" // 0.06!
 #include "headers/colors.h" // 0x06..
 
-#include "wasm/source/wasm3.h"
-#include "wasm/source/extra/fib32.wasm.h"
-
 #include "mm/heap.h"
 #include "elf/elf32.h"
 
@@ -335,6 +332,9 @@ void help() {
     print("run     - run elf32 .elf files in ring-0\n");
     print("date    - Show date in UNIX epoch time\n");
     print("pci     - Show connected PCI devices");
+    print("rm      - Remove directories or files\n");
+    print("mkdir   - Make directories\n");
+    print("edit    - Create and modify files\n");
     printcol("\nreboot  - reboot computer [WARNING: triple faulter]\n", VGA_COLOR_WHITE);
 }
 void echo(const char *buffer) {
@@ -1466,12 +1466,96 @@ void game()
 }
 
 
-void runparse(void) {
-    char buffer[256];
+void runparse(const char *buffer) {
+    const char *pointer = buffer + 4; // "run "
+    if (ext4_mounted != 1) {return;}
+    run(pointer);
+}
 
-    input("Enter file directory\n> ", buffer, buffer + 256);
+void rm(const char *buffer) {
+    const char *pointer = buffer + 3; // "rm "
+    if (pointer[0] == '-') {
+        if (pointer[1] == 'f') {
+            pointer = buffer + 6;
+            fs_rmdir(pointer); return;
+        }
+        printcol("rm [-f, deletes folder] <file/folder>", VGA_LIGHT_CYAN);return;
+    }
+    else if (pointer[0] == '\0') {
+        printcol("rm [-f, deletes folder] <file/folder>", VGA_LIGHT_CYAN);
+        return;
+    }
+    fs_rm(pointer);
+    return;
+}
 
-    run(buffer); }
+void mkdir(const char *buffer) {
+    const char *pointer = buffer + 6; // "mkdir "
+    fs_mkdir(pointer);
+}
+
+/*static inline int fs_write(const char *path, const void *data, size_t len, int append) {
+    if (!ext4_mounted) return 0;
+    ext4_file f;
+    if (ext4_fopen(&f, path, append ? "ab" : "wb") != EOK) return 0;
+    size_t written = 0;
+    int rc = ext4_fwrite(&f, data, len, &written);
+    ext4_fclose(&f);
+    fs_sync();
+    return (rc == EOK && written == len);
+} */ 
+
+
+void *edit(void) {
+    char file[1024] = {0};
+    char *buffer = kmalloc(4096);
+
+    if (!buffer) {
+        return NULL;
+    }
+
+    buffer[0] = '\0';
+
+    clear();
+
+    if (!input("filename> ", file, file + sizeof(file))) {
+        kfree(buffer);
+        return NULL;
+    }
+
+    size_t bytes_read = 0;
+
+    if (fs_read(file, buffer, 4095, &bytes_read) != 0) {
+        kfree(buffer);
+        return NULL;
+    }
+
+    if (bytes_read >= 4096) {
+        kfree(buffer);
+        return NULL;
+    }
+
+    buffer[bytes_read] = '\0';
+
+    print("\n\n");
+    mlinput(buffer, buffer + 4096);
+
+    size_t save_length = strlen(buffer);
+
+    if (save_length >= 6 &&
+        strcmp(buffer + save_length - 6, "::save") == 0) {
+        save_length -= 6;
+
+        if (save_length > 0 && buffer[save_length - 1] == '\n') {
+            save_length--;
+        }
+    }
+
+    fs_write(file, buffer, save_length, 0);
+
+    kfree(buffer);
+    return NULL;}
+
 // Why do I not comment at all in super fucking duper complicated functions? 
 
 
@@ -1525,6 +1609,9 @@ void kernel_main(void) {
     static uint8_t IMG = 0;
     static uint8_t DATE = 0;
     static uint8_t PCI = 0;
+    static uint8_t MKDIR = 0;
+    static uint8_t RM = 0;
+    static uint8_t EDIT = 0;
 
     initproc();
     printcol("\nType 'help' for a list of commands.", VGA_COLOR_GREEN);
@@ -1552,7 +1639,7 @@ void kernel_main(void) {
             print(current_directory);
             input(" % ", buff, buff + 1024);}
         else if (shell == 3) {input("$ ", buff, buff + 1024);} // The standard
-        else if (shell != 99) {} // No shell.
+        else if (shell != 99) {print("Welp, there's nothing to do now");} // No shell.
 
         str(buff, "help", HELP);
         str(buff, "ver", VER);
@@ -1586,7 +1673,9 @@ void kernel_main(void) {
         IMG = strings_match(buff, "view") || StringPrefixMatch(buff, "view ");
         str(buff, "date", DATE);
         str(buff, "pci", PCI);
-        
+        RM = strings_match(buff, "rm") || StringPrefixMatch(buff, "rm ");
+        MKDIR = strings_match(buff, "mkdir") || StringPrefixMatch(buff, "mkdir ");
+        str(buff, "edit", EDIT);
 
         if (HELP != 0) { help(); }
         else if (VER != 0) { ver(); }
@@ -1595,7 +1684,7 @@ void kernel_main(void) {
         else if (PEEK != 0) { peek(buff); }
         else if (POKE != 0) { poke(buff); }
         else if (FETCH != 0) { fetch(); }
-        else if (TIME != 0) { }
+        else if (TIME != 0) { time(); }
         else if (SLEEP != 0) { snore(); }
         else if (ENABLEDEBUG != 0) { enableDebug(); }
         else if (DISABLEDEBUG != 0) { disableDebug(); }
@@ -1607,7 +1696,7 @@ void kernel_main(void) {
         else if (LIST != 0) { list(buff); }
         else if (strcmp(buff, "read") == 0 || strncmp(buff, "read ", 5) == 0) {readFile(buff);}
         else if (CHDIR != 0) { chdir(buff); }
-        else if (RUN != 0) { runparse();}
+        else if (RUN != 0) { runparse(buff);}
         else if (BCOL != 0) {bcol(buff);}
         else if (TCOL != 0) {tcol();}
         else if (BOB != 0) {bob();}
@@ -1619,6 +1708,9 @@ void kernel_main(void) {
         else if (IMG != 0) {view(buff);}
         else if (DATE != 0) {date();}
         else if (PCI != 0) {pci();}
+        else if (RM != 0) {rm(buff);}
+        else if (MKDIR != 0) {mkdir(buff);}
+        else if (EDIT != 0) {edit();}
 
         else if (buff[0] == '\0') {print("\n");}
         else { 
