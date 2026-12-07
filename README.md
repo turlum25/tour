@@ -63,6 +63,9 @@ clear                 - Clear screen
 list                  - Basically LS. List files
 chdir                 - Basically CD. Switch between directories
 read                  - Read contents of files in text. Basically CAT
+edit                  - Edit and create files. WILL NOT WORK ON ALREADY EXISTING FILES! Use ::save to exit
+rm                    - Delete files or directories. Use -f to remove folders. Usage: use like linux does i guess
+mkdir                 - Create folders
 
 bob                   - bob
 coffee                - Code 418
