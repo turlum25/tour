@@ -6,6 +6,8 @@
 #include "include/ext4_blockdev.h"
 #include "../sata.h"
 
+#define SATA_DISK_SECTORS 1048576ULL
+
 static uint8_t lw_bdev_buf[512];
 static uint8_t ext4_mounted = 0;
 
@@ -41,20 +43,21 @@ static int sata_bdev_close(struct ext4_blockdev *bdev) {
     return EOK;
 }
 
+
 static struct ext4_blockdev_iface sata_iface = {
     .open     = sata_bdev_open,
     .bread    = sata_bdev_bread,
     .bwrite   = sata_bdev_bwrite,
     .close    = sata_bdev_close,
     .ph_bsize = 512,
-    .ph_bcnt  = 1048576,
+    .ph_bcnt  = SATA_DISK_SECTORS,
     .ph_bbuf  = lw_bdev_buf,
 };
 
 static struct ext4_blockdev sata_bdev = {
     .bdif        = &sata_iface,
-    .part_offset = 1048576,
-    .part_size   = (512ULL * 1024ULL * 1024ULL) - 1048576ULL,
+    .part_offset = 1048576ULL,
+    .part_size   = (SATA_DISK_SECTORS * 512ULL) - 1048576ULL,
 };
 
 static inline int fs_mount(void) {
@@ -105,6 +108,7 @@ static inline int fs_read(const char *path, char *out_buf,
     return 1;
 }
 
+
 static inline int fs_mkdir(const char *path) {
     if (!ext4_mounted) return 0;
     int rc = ext4_dir_mk(path);
@@ -119,4 +123,10 @@ static inline int fs_rm(const char *path) {
     return (rc == EOK);
 }
 
+static inline int fs_rmdir(const char *path) {
+    if (!ext4_mounted) return 0;
+    int rc = ext4_dir_rm(path);
+    fs_sync();
+    return (rc == EOK);
+}
 #endif
