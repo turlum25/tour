@@ -23,36 +23,9 @@ CFLAGS = -m32 -march=i486 -ffreestanding -O0 \
          -Iwasm/source \
          -Iwasm/include
 
-WASM_CFLAGS = -m32 -march=i486 -mno-sse -mno-mmx \
-              -ffreestanding -O2 \
-              -fno-pic -fno-pie -fno-stack-protector \
-              -fno-builtin \
-              -Dd_m3HasWASI=0 \
-              -Dd_m3HasPosixHost=0 \
-              -Dd_m3LogOutput=0 \
-              -Dd_m3SkipStackCheck=1 \
-              -I. -Iwasm/source -Iwasm/include
-
 LWEXT4_SRC = $(wildcard drivers/disk/ext4/src/*.c)
 LWEXT4_OBJ = $(patsubst %.c,$(OBJ_DIR)/%.o,$(LWEXT4_SRC))
 
-WASM_SRCS = \
-    wasm/source/m3_bind.c \
-    wasm/source/m3_code.c \
-    wasm/source/m3_compile.c \
-    wasm/source/m3_core.c \
-    wasm/source/m3_deterministic.c \
-    wasm/source/m3_env.c \
-    wasm/source/m3_exec.c \
-    wasm/source/m3_function.c \
-    wasm/source/m3_info.c \
-    wasm/source/m3_module.c \
-    wasm/source/m3_parse.c \
-    wasm/source/m3_snapshot.c \
-    wasm/source/m3_validate.c \
-    wasm/source/m3_xxh64.c
-
-WASM_OBJ = $(patsubst %.c,$(OBJ_DIR)/%.o,$(WASM_SRCS))
 
 C_SRCS = \
     main.c \
@@ -96,10 +69,6 @@ $(OBJ_DIR):
 $(OBJ_DIR)/%.o: %.c
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
-
-$(OBJ_DIR)/wasm/source/%.o: wasm/source/%.c
-	mkdir -p $(dir $@)
-	$(CC) $(WASM_CFLAGS) -c $< -o $@
 
 $(OBJ_DIR)/multiboot_asm.o: multiboot.asm | $(OBJ_DIR)
 	$(NASM) -f elf32 $< -o $@
