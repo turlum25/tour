@@ -21,6 +21,11 @@ Re: Everything other than main.c is practically not spaghetti code.
 - Has PCI support
 - PIC support, but for seconds i was too lazy to update to pic so seconds are stuck in rtc and msleep isnt.
 - Probably be your therapist.
+- Multitasking! Cool interrupts too
+- yes
+- Image loading
+- NVMe R/W
+- SATA R/W
 
 # Minimum specs to run TOUR
 
