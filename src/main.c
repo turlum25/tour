@@ -33,6 +33,7 @@ Note from dev:
 */
 
 // Dear GOD, why is main.c so simple yet 1,000 lines?
+// Re: I need to sort this up. 2000 lines 
 
 
 #include "kernel.h"
@@ -43,18 +44,21 @@ Note from dev:
 #include "system/time.h"
 #include "system/control.h"
 #include "system/version.h"
+#include "system/task.h"
 
 #define DISK_IMPLEMENTATION
 #define SATA_IMPLEMENTATION
 
 #include "drivers/disk/tmpfs.h"
 #include "drivers/disk/sata.h"
+#include "drivers/disk/nvme.h" // 0.07!
 #include "drivers/disk/ext4/ext4.h" // 0.06!
 
 #include "fb.h" // 0.06!
 #include "headers/colors.h" // 0x06..
 
 #include "mm/heap.h"
+#include "mm/paging.h"
 #include "elf/elf32.h"
 
 #include "idt/idt.h"
@@ -65,24 +69,20 @@ Note from dev:
 
 #include "shrek.h" // shrek.png
 
-
+int ext4_mounted = 0;
 #include "drivers/sleep/sleep.h"
 
-
+uint8_t CurrentHour = 0;
+uint8_t CurrentMinute = 0;
+uint8_t CurrentSec = 0;
 
 // Vowed myself to not add this. Had to add this though.
+// Re: Removed regular libc entirely
 #include <stdint.h>
-#include <stdlib.h>
 #include <stddef.h>
 
-extern void tPyInit(void);
-extern void tPyDeInit(void);
 
 char current_directory[256] = "/";
-
-void tReadLine(const char *prompt, char *buffer, char *end) {
-    input(prompt, buffer, end);
-}
 
 int atoi(const char *str) {
     int result = 0;
@@ -143,7 +143,7 @@ void itoa(uint64_t num, char *str) {
 static uint8_t str_sector_buffer[SATA_SECTOR_SIZE];
 
 // If debug = 1, then debug. Else, no debug. Fried eggs
-static int debug = 1;
+static int debug = 0;
 extern void bios_probe(void);
 volatile uint16_t bios_probe_flags;
 volatile uint16_t bios_probe_bx;
@@ -212,7 +212,7 @@ uint32_t parse_hex(const char *str) {
 
 
 int strsee(uint32_t sector_num) {
-    if (mounted == 0) { 
+    if (mounted == 0 && nvme_mounted == 0) { 
         printcol("Disk is not mounted.\n", VGA_COLOR_RED); 
         return 0; 
     }
@@ -260,7 +260,7 @@ int strsee(uint32_t sector_num) {
 
 
 int strwrite(uint32_t sector_num, const char *data) {
-    if (mounted == 0) { 
+    if (mounted == 0 && nvme_mounted == 0) { 
         printcol("Disk is not mounted.\n", VGA_COLOR_RED); 
         return 0; 
     }
@@ -286,9 +286,229 @@ int strwrite(uint32_t sector_num, const char *data) {
     return strsee(sector_num);
 }
 
+
+int nvmesee(uint32_t sector_num) {
+    if (nvme_is_ready() == 0) {
+        printcol("NVMe is not mounted.\n", VGA_COLOR_RED);
+        return 0;
+    }
+
+    for (uint32_t i = 0; i < 1024; i++) {
+        SeeData[i] = '\0';
+    }
+
+    uint32_t block_size = nvme_get_block_size();
+    if (block_size != SATA_SECTOR_SIZE) {
+        return 0;
+    }
+
+    uint8_t raw_buffer[SATA_SECTOR_SIZE] = {0};
+
+    if (nvme_read(sector_num, 1, raw_buffer) != 0) {
+        return 0;
+    }
+
+    uint8_t is_empty = 1;
+
+    for (uint32_t i = 0; i < SATA_SECTOR_SIZE; i++) {
+        if (raw_buffer[i] != '\0') {
+            is_empty = 0;
+            break;
+        }
+    }
+
+    if (is_empty) {
+        SeeData[0] = '\0';
+        return 1;
+    }
+
+    uint32_t out_idx = 0;
+
+    for (uint32_t i = 0; i < SATA_SECTOR_SIZE && out_idx < 1023; i++) {
+        char c = (char)raw_buffer[i];
+
+        if (c >= 32 && c <= 126) {
+            SeeData[out_idx++] = c;
+        }
+    }
+
+    SeeData[out_idx] = '\0';
+    return 1;
+}
+
+
+int nvmewrite(uint32_t sector_num, const char *data) {
+    if (nvme_is_ready() == 0) {
+        printcol("NVMe is not mounted.\n", VGA_COLOR_RED);
+        return 0;
+    }
+
+    if (!data || *data == '\0') {
+        return 0;
+    }
+
+    uint32_t block_size = nvme_get_block_size();
+    if (block_size != SATA_SECTOR_SIZE) {
+        return 0;
+    }
+
+    uint8_t sector_buff[SATA_SECTOR_SIZE] = {0};
+
+    uint32_t i = 0;
+
+    while (data[i] != '\0' && i < (SATA_SECTOR_SIZE - 1)) {
+        sector_buff[i] = (uint8_t)data[i];
+        i++;
+    }
+
+    if (nvme_write(sector_num, 1, sector_buff) != 0) {
+        return 0;
+    }
+
+    return nvmesee(sector_num);
+}
+
+
 void charis(char *dest, const char *src) {
     while ((*dest++ = *src++));
 }
+
+int sys_fs_read(const char *path, char *out_buf, size_t max_len) {
+    size_t out_read = 0;
+    if (!fs_read(path, out_buf, max_len, &out_read)) return -1;
+    return (int)out_read;
+}
+
+int sys_fs_write(const char *path, const void *data, size_t len, int append) {
+    return fs_write(path, data, len, append) ? (int)len : -1;
+}
+
+int sys_fs_mkdir(const char *path) {
+    return fs_mkdir(path) ? 0 : -1;
+}
+
+int sys_fs_rm(const char *path) {
+    return fs_rm(path) ? 0 : -1;
+}
+
+int sys_fs_readdir(const char *path, unsigned int index, char *out_name, int *out_is_dir) {
+    if (!fs_path_valid(path) || !out_name) return -1;
+
+    ext4_dir d;
+    if (ext4_dir_open(&d, path) != EOK) return -1;
+
+    const ext4_direntry *de = NULL;
+    unsigned int cur = 0;
+    while ((de = ext4_dir_entry_next(&d)) != NULL) {
+        if (de->name_length == 1 && de->name[0] == '.') continue;
+        if (de->name_length == 2 && de->name[0] == '.' && de->name[1] == '.') continue;
+        if (cur == index) {
+            unsigned int len = de->name_length < 255 ? de->name_length : 255;
+            for (unsigned int i = 0; i < len; i++) out_name[i] = (char)de->name[i];
+            out_name[len] = '\0';
+            if (out_is_dir) *out_is_dir = (de->inode_type == EXT4_DE_DIR) ? 1 : 0;
+            ext4_dir_close(&d);
+            return 1;
+        }
+        cur++;
+    }
+
+    ext4_dir_close(&d);
+    return 0;
+}
+
+int sys_fs_stat(const char *path, unsigned int *out_size, int *out_is_dir) {
+    if (!fs_path_valid(path)) return -1;
+
+    ext4_dir d;
+    if (ext4_dir_open(&d, path) == EOK) {
+        ext4_dir_close(&d);
+        if (out_size) *out_size = 0;
+        if (out_is_dir) *out_is_dir = 1;
+        return 0;
+    }
+
+    ext4_file f;
+    if (ext4_fopen(&f, path, "rb") == EOK) {
+        if (out_size) *out_size = (unsigned int)ext4_fsize(&f);
+        if (out_is_dir) *out_is_dir = 0;
+        ext4_fclose(&f);
+        return 0;
+    }
+
+    return -1;
+}
+
+unsigned int sys_rtc_unix_time(void) {
+    checkCMOSTime();
+    return CurrentTime;
+}
+
+#define TCC_MAX_FDS 16
+
+typedef struct {
+    int used;
+    ext4_file file;
+} tcc_fd_t;
+
+static tcc_fd_t tcc_fds[TCC_MAX_FDS];
+
+int sys_fs_open_raw(const char *path, int write_mode) {
+    if (!fs_path_valid(path)) return -1;
+    for (int i = 0; i < TCC_MAX_FDS; i++) {
+        if (!tcc_fds[i].used) {
+            if (ext4_fopen(&tcc_fds[i].file, path, write_mode ? "wb+" : "rb") != EOK) return -1;
+            tcc_fds[i].used = 1;
+            return i + 3;
+        }
+    }
+    return -1;
+}
+
+int sys_fs_read_raw(int fd, void *buf, unsigned int count) {
+    int idx = fd - 3;
+    if (idx < 0 || idx >= TCC_MAX_FDS || !tcc_fds[idx].used || !buf) return -1;
+    size_t br = 0;
+    if (ext4_fread(&tcc_fds[idx].file, buf, count, &br) != EOK) return -1;
+    return (int)br;
+}
+
+int sys_fs_write_raw(int fd, const void *buf, unsigned int count) {
+    int idx = fd - 3;
+    if (idx < 0 || idx >= TCC_MAX_FDS || !tcc_fds[idx].used || !buf) return -1;
+    size_t bw = 0;
+    if (ext4_fwrite(&tcc_fds[idx].file, buf, count, &bw) != EOK) return -1;
+    fs_sync();
+    return (int)bw;
+}
+
+int sys_fs_lseek_raw(int fd, int offset, int whence) {
+    int idx = fd - 3;
+    if (idx < 0 || idx >= TCC_MAX_FDS || !tcc_fds[idx].used) return -1;
+    uint32_t origin = SEEK_SET;
+    if (whence == 1) origin = SEEK_CUR;
+    else if (whence == 2) origin = SEEK_END;
+    if (ext4_fseek(&tcc_fds[idx].file, (int64_t)offset, origin) != EOK) return -1;
+    return (int)ext4_ftell(&tcc_fds[idx].file);
+}
+
+int sys_fs_close_raw(int fd) {
+    int idx = fd - 3;
+    if (idx < 0 || idx >= TCC_MAX_FDS || !tcc_fds[idx].used) return -1;
+    ext4_fclose(&tcc_fds[idx].file);
+    tcc_fds[idx].used = 0;
+    return 0;
+}
+
+int sys_fs_unlink_raw(const char *path) {
+    if (!fs_path_valid(path)) return -1;
+    int rc = ext4_fremove(path);
+    fs_sync();
+    return rc == EOK ? 0 : -1;
+}
+
+
+#include "tcc/tour_libtcc.h"
 
 // Commands.
 void ver() {
@@ -396,10 +616,78 @@ void poke(const char *buffer) {
     printcol("Done", VGA_COLOR_GREEN);
 }
 
+void run(const char *file) {
+    ext4_file elf_file;
+    uint64_t file_size;
+    size_t bytes_read;
+    unsigned char *image;
+    char resolved_path[256];
+
+    if (file == (const char *)0 || file[0] == '\0') {
+        print_text("Usage: run <path>\n");
+        return;
+    }
+
+    if (file[0] == '/') {
+        strcpy(resolved_path, file);
+    } else {
+        strcpy(resolved_path, current_directory);
+        size_t len = strlen(resolved_path);
+        if (len > 1 && resolved_path[len - 1] != '/') {
+            resolved_path[len++] = '/';
+            resolved_path[len] = '\0';
+        }
+        strcpy(resolved_path + len, file);
+    }
+
+    if (ext4_fopen(&elf_file, resolved_path, "rb") != EOK) {
+        print_text("Could not open ELF file\n");
+        return;
+    }
+
+    file_size = ext4_fsize(&elf_file);
+
+    if (file_size == 0 || file_size > 0xFFFFFFFFu) {
+        print_text("Invalid ELF file size\n");
+        ext4_fclose(&elf_file);
+        return;
+    }
+
+    image = (unsigned char *)kmalloc((unsigned int)file_size);
+    if (debug == 1) {print_text("ELF image buffer: ");
+        print_hex((unsigned int)image);
+        print_text("\n");}
+
+    if (!image) {
+        print_text("Out of memory\n");
+        ext4_fclose(&elf_file);
+        return;
+    }
+
+    if (ext4_fread(&elf_file, image, (size_t)file_size, &bytes_read) != EOK ||
+        bytes_read != (size_t)file_size) {
+        print_text("Failed to read ELF\n");
+        kfree(image);
+        ext4_fclose(&elf_file);
+        return;
+    }
+
+    ext4_fclose(&elf_file);
 
 
+    
 
-void run(const char *file){
+    if (!elf32_load_and_run(image, (unsigned int)file_size)) {
+        sleep(5);
+        print_text("ELF load failed\n");
+        kfree(image);
+        return;
+    }
+    kfree(image);
+}
+
+
+void ring0run(const char *file){
     ext4_file elf_file;
     uint64_t file_size;
     size_t bytes_read;
@@ -459,6 +747,7 @@ void run(const char *file){
     print_text("\nProgram returned\n");
     kfree(image);
 }
+
 
 void pci() {
     unsigned int count = pci_scan();
@@ -599,8 +888,6 @@ void date() { checkCMOSTime(); // Checks the time and tells the date according t
 	printf("-%s", day);
 }
 
-
-
 // TODO: Fix this shitty command. Doesnt work properly
 //       TLDR: Disgrace, fix.
 // Re: TODO done, at least i think 
@@ -671,27 +958,54 @@ int username() {
     printcol("[disk] Searching for user in disk\n", VGA_COLOR_WHITE);
     sleep(1);
     char YNcache[10];
-    if (mounted == 0) {
-        printcol("[warning] Cannot search for username, SATA disk not mounted.\n", VGA_COLOR_RED);
+    int sata_data = 0;
+    int nvme_data = 0;
+    int use_nvme = 0;
+
+    if (mounted) {
+        strsee(10);
+        sata_data = (SeeData[0] != '\0' && SeeData[0] != '0');
+    }
+
+    if (nvme_is_ready()) {
+        nvmesee(10);
+        nvme_data = (SeeData[0] != '\0' && SeeData[0] != '0');
+    }
+
+    if (sata_data) {
+        strsee(10);
+    } else if (nvme_data) {
+        use_nvme = 1;
+        nvmesee(10);
+    } else if (!mounted && !nvme_is_ready()) {
+        printcol("[warning] Cannot search for username, no disk mounted.\n", VGA_COLOR_RED);
         sleep(1);
         return 2;
     }
-    // This checks whether username is in sector 10.
-    // If not, it asks for username. Then it writes to disk. Repeat
-    strsee(10); // Check for username
-    if(SeeData[0] == '\0' || SeeData[0] == '0') { // If strsee returns 0, that means nothing is in sector 10.
+
+// This checks whether username is in sector 10.
+// If not, it asks for username. Then it writes to disk. Repeat
+    if(SeeData[0] == '\0' || SeeData[0] == '0') {
         printcol("[warning] Username not found in disk (sector 10)\n", VGA_COLOR_RED);
         input("Skip username? (Y/n) : ", YNcache, YNcache + 10);
-        if (YNcache[0] == 'Y' || YNcache[0] == 'y') { printcol("[note] Skipping user will temporarily be set to 'root'.\n       Unless you reboot, you will not be able to re-set your username\n", VGA_COLOR_YELLOW);
-            return 2; } // Exit if user wanna skip the username
+        if (YNcache[0] == 'Y' || YNcache[0] == 'y') {
+            printcol("[note] Skipping user will temporarily be set to 'root'.\n       Unless you reboot, you will not be able to re-set your username\n", VGA_COLOR_YELLOW);
+            return 2;
+        }
         else {
             input("Enter username: ", User, User + 1024);
             if (User[0] == '0') {
                 printcol("[error] You cannot set first character as 0.", VGA_COLOR_RED);
                 reboot();
             }
-            strwrite(10, User);
-            strsee(10);
+
+            if (mounted) {
+                strwrite(10, User);
+                strsee(10);
+            } else {
+                nvmewrite(10, User);
+                nvmesee(10);
+            }
         }
     }
     else {
@@ -710,24 +1024,49 @@ int username() {
 int hostname() {
     printcol("[disk] Searching for hostname in disk\n", VGA_COLOR_WHITE);
     char yncache[10];
-        if (mounted == 0) {
-        printcol("[warning] Cannot search for hostname, SATA disk not mounted\n          Hostname will temporarily be set to NULL and not be saved.", VGA_COLOR_RED);
+    int sata_data = 0;
+    int nvme_data = 0;
+    int use_nvme = 0;
+
+    if (mounted) {
+        strsee(9);
+        sata_data = (SeeData[0] != '\0' && SeeData[0] != '0');
+    }
+
+    if (nvme_is_ready()) {
+        nvmesee(9);
+        nvme_data = (SeeData[0] != '\0' && SeeData[0] != '0');
+    }
+
+    if (sata_data) {
+        strsee(9);
+    } else if (nvme_data) {
+        use_nvme = 1;
+        nvmesee(9);
+    } else if (!mounted && !nvme_is_ready()) {
+        printcol("[warning] Cannot search for hostname, no disk mounted\n          Hostname will temporarily be set to NULL and not be saved.", VGA_COLOR_RED);
         return 2;
     }
-    strsee(9); // Check for username in sector 9
-    if (SeeData[0] == '\0' || SeeData[0] == '0') { // Check if sector is empty or value is 0
+
+    if (SeeData[0] == '\0' || SeeData[0] == '0') {
         printcol("[warning] Cannot find hostname in disk (sector 9)\n", VGA_COLOR_RED);
         input("Skip hostname? (Y/n): ", yncache, yncache + 10);
         if (yncache[0] == 'Y' || yncache[0] == 'y') {
             printcol("[note] Skipping hostname will temporarily be set to 'tour'.\n       Unless you reboot, you will not be able to re-set your hostname", VGA_COLOR_YELLOW);
         } else {
-            input("Enter hostname: ", Host, Host + 1024); 
+            input("Enter hostname: ", Host, Host + 1024);
             if (Host[0] == '0') {
                 printcol("[error] You cannot set first character as 0.", VGA_COLOR_RED);
                 reboot();
             }
-            strwrite(9, Host);
-            strsee(9);
+
+            if (mounted) {
+                strwrite(9, Host);
+                strsee(9);
+            } else {
+                nvmewrite(9, Host);
+                nvmesee(9);
+            }
         }
     }
     else {
@@ -740,37 +1079,50 @@ int hostname() {
 }
 
 int fileinit() {
-    if (!mounted) {
+    int sata_ok = sata_mounted;
+    int nvme_ok = nvme_mounted;
+
+    print("\n[ext4] Initialising filesystem\n");
+
+    print("[ext4] sata... ");
+    if (!sata_mounted && mounted) {
+        sata_ok = fs_mount();
+    }
+
+    printcol(sata_ok ? "OK\n" : "FAILED\n",
+             sata_ok ? VGA_COLOR_GREEN : VGA_COLOR_RED);
+
+    print("[ext4] nvme... ");
+    nvme_ok = 0;
+    nvme_mounted = 0;
+    nvme_ok = fs_mount_nvme();
+
+    printcol(nvme_ok ? "OK\n" : "FAILED\n",
+             nvme_ok ? VGA_COLOR_GREEN : VGA_COLOR_RED);
+
+    if (!sata_mounted && !nvme_mounted) {
         return 2;
     }
-    printcol("\n[ext4] Initialising filesystem\n", VGA_COLOR_WHITE);
-    if (fs_mount()) {
-        printcol("[ext4] Filesystem mounted at /\n", VGA_COLOR_GREEN);
-    } else {
-        printcol("[ext4] [error] ext4 mount failed\n", VGA_COLOR_RED);
-        return 0;
-    }
 
-    debug = 0;
-    if (debug == 1) {
+    if (debug == 1 && sata_mounted) {
         const char *msg = "Doohickey\n";
-        fs_write("/welcome.txt", msg, 27, 0);
+        fs_write("/sata/welcome.txt", msg, 10, 0);
     }
 
-    debug = 0;
     return 1;
 }
-
-
 
 
 // Starts up username, disk drivers.
 
 int initproc() {
-    //timer_init(1000);
+    paging_init((unsigned int)fb_addr, fb_pitch * fb_height);
     pic_remap();
     idt_init();
     ps2_init();
+    timer_init(1000);
+    task_init();
+    asm volatile ("sti");
     pci_scan();
     DetectCPU();
     checkprintram();
@@ -788,14 +1140,28 @@ int initproc() {
     printcol("\n[note] This disk driver is still in development. Please use in caution. \n", VGA_COLOR_YELLOW);
     sleep(0.5);
     
+    print("[SATA] Initialising SATA... ");
     if (sata_detect_device(&primary_sata_master, 0x1F0, 0x3F6, 0)) {
-        printcol("[disk] Found SATA storage link at primary master channel\n", VGA_COLOR_GREEN);
+        printcol("OK", VGA_GREEN);
         mounted = 1;
     } else {
-        printcol("[warning] Storage not available or sig bytes mismatched\n", VGA_COLOR_RED);
+        printcol("FAILED", VGA_COLOR_RED);
     }
 
-    if (!mounted) {
+    print("\n[NVMe] Initialising NVME... ");
+    paging_map_region(0xFEBF0000, 0x10000);
+    if (nvme_init() == 0) {
+        printcol("OK\n", VGA_COLOR_GREEN);
+
+        uint8_t buffer[512] = {0};
+        nvme_mounted = 1;
+    }
+    else {
+        printcol("FAILED\n", VGA_COLOR_RED);
+        nvme_mounted = 1;
+    }
+
+    if (!mounted && !nvme_mounted) {
         printcol("[warning] No mountable disks found.\n\n", VGA_COLOR_RED);
     }
 
@@ -808,7 +1174,6 @@ int initproc() {
     */
     hostname();
     fileinit();
-
     pci();
 
     printcol("\n[info] CPU Generation: ", VGA_COLOR_WHITE);
@@ -825,11 +1190,10 @@ int initproc() {
     printcolvar(fb_height, 1, GREEN);
     print("\n");
    	print("[info] Date: "); date(); print("\n");
-   	print("       Seconds: "); time(); print("\n");
+   	print("       Total seconds: "); time(); print("\n");
 
     print_uint(pmm_get_free_page_count());
     print_text(" free physical pages\n");
-    //msleep(1000);
     return 0;
 }
 
@@ -887,60 +1251,121 @@ static int parse_lba_silent(const char *buff, const char *cmd, uint32_t *lba, co
 }
 
 int strpeek(const char *buff) {
-    if (!mounted) { 
-        printcol("Disk is not mounted.\n", VGA_COLOR_RED); 
-        return 1; 
-    }
-    uint32_t lba;
-    if (!parse_lba_silent(buff, "strpeek", &lba, NULL)) return 0;
+    int use_nvme = 0;
 
-    for (uint32_t i = 0; i < STR_SECTOR_SIZE; i++) ReadStorage[i] = '\0';
-    if (!sata_read_sector(&primary_sata_master, lba, (uint8_t *)ReadStorage)) return 0;
+    if (buff[0] == '-' && buff[1] == 'n' &&
+        (buff[2] == ' ' || buff[2] == '\0')) {
+        use_nvme = 1;
+        buff += 2;
+
+        while (*buff == ' ') {
+            buff++;
+        }
+    }
+
+    if ((!use_nvme && !mounted) ||
+        (use_nvme && !nvme_is_ready())) {
+        printcol("Disk is not mounted.\n", VGA_COLOR_RED);
+        return 1;
+    }
+
+    uint32_t lba;
+
+    if (!parse_lba_silent(buff, "strpeek", &lba, NULL)) {
+        return 0;
+    }
+
+    for (uint32_t i = 0; i < STR_SECTOR_SIZE; i++) {
+        ReadStorage[i] = '\0';
+    }
+
+    if (use_nvme) {
+        if (nvme_get_block_size() != STR_SECTOR_SIZE ||
+            nvme_read(lba, 1, (void *)ReadStorage) != 0) {
+            return 0;
+        }
+    } else {
+        if (!sata_read_sector(&primary_sata_master, lba,
+                              (uint8_t *)ReadStorage)) {
+            return 0;
+        }
+    }
+
     char out_str[2] = { '\0', '\0' };
-    
+
     for (uint32_t i = 0; i < STR_SECTOR_SIZE; i++) {
         char c = ReadStorage[i];
-        
+
         if (c >= 32 && c <= 126) {
             out_str[0] = c;
-            printcol(out_str, VGA_COLOR_WHITE); 
+            printcol(out_str, VGA_COLOR_WHITE);
         } else {
             printcol(".", VGA_COLOR_WHITE);
         }
     }
-    
+
     print("\n");
     return 1;
 }
 
 
 int strpoke(const char *buff) {
-    if (!mounted) { printcol("Disk is not mounted.\n", VGA_COLOR_RED); 
-        return 1; }
+    int use_nvme = 0;
+
+    if (buff[0] == '-' && buff[1] == 'n' &&
+        (buff[2] == ' ' || buff[2] == '\0')) {
+        use_nvme = 1;
+        buff += 2;
+
+        while (*buff == ' ') {
+            buff++;
+        }
+    }
+
+    if ((!use_nvme && !mounted) ||
+        (use_nvme && !nvme_is_ready())) {
+        printcol("Disk is not mounted.\n", VGA_COLOR_RED);
+        return 1;
+    }
+
     uint32_t lba;
     const char *payload = NULL;
     uint8_t sector_buff[STR_SECTOR_SIZE];
 
-    if (!parse_lba_silent(buff, "strpoke", &lba, &payload) || !payload || *payload == '\0') return 0;
+    if (!parse_lba_silent(buff, "strpoke", &lba, &payload) || !payload || *payload == '\0') { 
+        return 0;
+    }
 
-    for (uint32_t i = 0; i < STR_SECTOR_SIZE; i++) sector_buff[i] = '\0';
+    for (uint32_t i = 0; i < STR_SECTOR_SIZE; i++) {
+        sector_buff[i] = '\0';
+    }
 
     uint32_t i = 0;
+
     while (payload[i] != '\0' && i < (STR_SECTOR_SIZE - 1u)) {
         sector_buff[i] = (uint8_t)payload[i];
         i++;
     }
 
-    if (!sata_write_sector(&primary_sata_master, lba, sector_buff)) return 0;
+    if (use_nvme) {
+        if (nvme_get_block_size() != STR_SECTOR_SIZE ||
+            nvme_write(lba, 1, sector_buff) != 0) {
+            return 0;
+        }
+    } else {
+        if (!sata_write_sector(&primary_sata_master, lba, sector_buff)) {
+            return 0;
+        }
+    }
+
     strpeek(buff);
     return 1;
 }
 
 
-
 // list command!
 void list(const char *command) {
-    const char *arg = command + 4;
+    const char *arg = (strncmp(command, "list", 4) == 0) ? command + 4 : command + 2;
     char path[256];
 
     while (arg && (*arg == ' ' || *arg == '\t')) arg++;
@@ -962,6 +1387,33 @@ void list(const char *command) {
     size_t plen = strlen(path);
     if (plen > 1 && path[plen - 1] == '/') {
         path[plen - 1] = '\0';
+    }
+
+    if (strcmp(path, "/") == 0) {
+        printcol("(dir) ", VGA_LIGHT_CYAN);
+        printcol("sata", VGA_LIGHT_CYAN);
+        printcol(" (Disk)\n", VGA_LIGHT_GREY);
+
+        printcol("(dir) ", VGA_LIGHT_CYAN);
+        printcol("nvme", VGA_LIGHT_CYAN);
+        printcol(" (Disk)\n", VGA_LIGHT_GREY);
+
+        return;
+    }
+
+    if (strcmp(path, "/sata") == 0) {
+        if (!sata_mounted) return;
+        strcpy(path, "/sata/");
+    } else if (strcmp(path, "/nvme") == 0) {
+        if (!nvme_mounted) return;
+        strcpy(path, "/nvme/");
+    } else if (strncmp(path, "/sata/", 6) == 0) {
+        if (!sata_mounted) return;
+    } else if (strncmp(path, "/nvme/", 6) == 0) {
+        if (!nvme_mounted) return;
+    } else {
+        printcol("Directory not found\n", VGA_COLOR_RED);
+        return;
     }
 
     ext4_dir d;
@@ -1028,7 +1480,7 @@ static int shell_next_token(const char **cursor, char *out, size_t max_len) {
 
 // chdir.
 void chdir(const char *command) {
-    const char *path = command + 5;
+    const char *path = (strncmp(command, "chdir", 5) == 0) ? command + 5 : command + 2;
 
     while (*path == ' ' || *path == '\t') {
         ++path;
@@ -1073,10 +1525,22 @@ void chdir(const char *command) {
     size_t rlen = strlen(resolved);
     if (rlen > 1 && resolved[rlen - 1] == '/') {
         resolved[rlen - 1] = '\0';
+        --rlen;
+    }
+
+    if (strcmp(resolved, "/") == 0) {
+        strcpy(current_directory, "/");
+        return;
+    }
+
+    if (strcmp(resolved, "/sata") == 0 ||
+        strcmp(resolved, "/nvme") == 0) {
+        resolved[rlen++] = '/';
+        resolved[rlen] = '\0';
     }
 
     ext4_dir d;
-    if (!mounted || !ext4_mounted || ext4_dir_open(&d, resolved) != EOK) {
+    if (!fs_path_valid(resolved) || ext4_dir_open(&d, resolved) != EOK) {
         printcol("Directory not found\n", VGA_COLOR_RED);
         return;
     }
@@ -1090,9 +1554,12 @@ void chdir(const char *command) {
     current_directory[i] = '\0';
 }
 
-
 void readFile(const char *command) {
     const char *cursor = command;
+    if (strncmp(cursor, "read", 4) == 0) cursor += 4;
+    else if (strncmp(cursor, "cat", 3) == 0) cursor += 3;
+
+
     if (strncmp(cursor, "read", 4) == 0) {
         cursor += 4;
     }
@@ -1103,11 +1570,6 @@ void readFile(const char *command) {
     if (shell_next_token(&cursor, filename, sizeof(filename)) != 1 ||
         shell_next_token(&cursor, extra, sizeof(extra)) != 0) {
         printcol("Usage: read <filename>\n", VGA_COLOR_YELLOW);
-        return;
-    }
-
-    if (!mounted || !ext4_mounted) {
-        printcol("Disk/filesystem is not ready\n", VGA_COLOR_RED);
         return;
     }
 
@@ -1122,6 +1584,11 @@ void readFile(const char *command) {
             resolved[len] = '\0';
         }
         strcpy(resolved + len, filename);
+    }
+
+    if (!fs_path_valid(resolved)) {
+        printcol("Disk/filesystem is not ready\n", VGA_COLOR_RED);
+        return;
     }
 
     ext4_file f;
@@ -1359,11 +1826,6 @@ void view(const char *command) {
         return;
     }
 
-    if (!mounted || !ext4_mounted) {
-        printcol("Disk/filesystem is not mounted\n", VGA_COLOR_RED);
-        return;
-    }
-
     char resolved[256];
     if (filename[0] == '/') {
         strcpy(resolved, filename);
@@ -1375,6 +1837,11 @@ void view(const char *command) {
             resolved[len] = '\0';
         }
         strcpy(resolved + len, filename);
+    }
+
+    if (!fs_path_valid(resolved)) {
+        printcol("Disk/filesystem is not mounted\n", VGA_COLOR_RED);
+        return;
     }
 
     ext4_file f;
@@ -1468,7 +1935,6 @@ void game()
 
 void runparse(const char *buffer) {
     const char *pointer = buffer + 4; // "run "
-    if (ext4_mounted != 1) {return;}
     run(pointer);
 }
 
@@ -1556,6 +2022,141 @@ void *edit(void) {
     kfree(buffer);
     return NULL;}
 
+
+
+
+
+
+
+
+static void tcc_resolve_path(const char *in, char *out) {
+    if (in[0] == '/') {
+        strcpy(out, in);
+    } else {
+        strcpy(out, current_directory);
+        size_t len = strlen(out);
+        if (len > 1 && out[len - 1] != '/') {
+            out[len++] = '/';
+            out[len] = '\0';
+        }
+        strcpy(out + len, in);
+    }
+}
+
+static void tcc_err_cb(void *opaque, const char *msg) {
+    (void)opaque;
+    printcol(msg, VGA_COLOR_RED);
+    print("\n");
+}
+
+
+static int tcc_ends_with(const char *str, const char *suffix) {
+    size_t slen = strlen(str), suflen = strlen(suffix);
+    if (slen < suflen) return 0;
+    return strcmp(str + slen - suflen, suffix) == 0;
+}
+
+static void tinycc(const char *command) {
+    const char *cursor = command;
+    if (strncmp(cursor, "tcc", 3) == 0) cursor += 3;
+
+    char tok[256] = {0};
+    char out_path[256] = {0};
+    char inputs[32][256];
+    int input_count = 0;
+
+    while (shell_next_token(&cursor, tok, sizeof(tok)) == 1) {
+        if (strcmp(tok, "-o") == 0) {
+            if (shell_next_token(&cursor, tok, sizeof(tok)) != 1) {
+                printcol("Usage: tcc <file.c...> [-o <out.elf>]\n", VGA_COLOR_YELLOW);
+                return;
+            }
+            tcc_resolve_path(tok, out_path);
+        } else if (input_count < 32) {
+            tcc_resolve_path(tok, inputs[input_count++]);
+        }
+    }
+
+    if (input_count == 0) {
+        printcol("Usage: tcc <file.c...> [-o <out.elf>]\n", VGA_COLOR_YELLOW);
+        return;
+    }
+
+    TCCState *s = tcc_new();
+    if (!s) {
+        printcol("tcc: out of memory\n", VGA_COLOR_RED);
+        return;
+    }
+
+    tcc_set_error_func(s, NULL, tcc_err_cb);
+    tcc_set_options(s, "-nostdinc -nostdlib -Wl,-Ttext=0x00400000");
+
+    tcc_add_sysinclude_path(s, "/nvme/tlibc");
+    tcc_add_sysinclude_path(s, "/sata/tlibc");
+    tcc_add_include_path(s, "/nvme/tlibc");
+    tcc_add_include_path(s, "/sata/tlibc");
+    tcc_add_library_path(s, "/nvme/tlibc");
+    tcc_add_library_path(s, "/sata/tlibc");
+
+    tcc_set_output_type(s, out_path[0] != '\0' ? TCC_OUTPUT_EXE : TCC_OUTPUT_MEMORY);
+
+    int ok = 1;
+    for (int i = 0; i < input_count && ok; i++) {
+        if (tcc_ends_with(inputs[i], "/*.c")) {
+            char dir_path[256];
+            strcpy(dir_path, inputs[i]);
+            dir_path[strlen(dir_path) - 3] = '\0';
+            ext4_dir d;
+            if (ext4_dir_open(&d, dir_path) != EOK) {
+                printcol("tcc: directory not found\n", VGA_COLOR_RED);
+                ok = 0;
+                break;
+            }
+            const ext4_direntry *de;
+            while ((de = ext4_dir_entry_next(&d)) != NULL) {
+                const char *name = (const char *)de->name;
+                if (de->inode_type != EXT4_DE_DIR && tcc_ends_with(name, ".c")) {
+                    char full[256];
+                    strcpy(full, dir_path);
+                    size_t fl = strlen(full);
+                    if (fl > 1 && full[fl - 1] != '/') { full[fl++] = '/'; full[fl] = '\0'; }
+                    strcpy(full + fl, name);
+                    if (tcc_add_file(s, full) < 0) { ok = 0; break; }
+                }
+            }
+            ext4_dir_close(&d);
+        } else {
+            if (tcc_add_file(s, inputs[i]) < 0) ok = 0;
+        }
+    }
+
+    if (!ok) {
+        printcol("tcc: compilation failed\n", VGA_COLOR_RED);
+    } else if (out_path[0] != '\0') {
+        if (tcc_output_file(s, out_path) < 0) {
+            printcol("tcc: link failed\n", VGA_COLOR_RED);
+        } else {
+            printcol("tcc: compiled ", VGA_COLOR_GREEN);
+            print(out_path);
+            print("\n");
+        }
+    } else {
+        if (tcc_relocate(s) < 0) {
+            printcol("tcc: relocate failed\n", VGA_COLOR_RED);
+        } else {
+            void *entry = tcc_get_symbol(s, "_start");
+            if (!entry) entry = tcc_get_symbol(s, "main");
+            if (entry) elf32_run((unsigned int)entry);
+            else printcol("tcc: no _start or main symbol found\n", VGA_COLOR_RED);
+        }
+    }
+
+    tcc_delete(s);
+}
+
+
+
+
 // Why do I not comment at all in super fucking duper complicated functions? 
 
 
@@ -1612,10 +2213,14 @@ void kernel_main(void) {
     static uint8_t MKDIR = 0;
     static uint8_t RM = 0;
     static uint8_t EDIT = 0;
+    static uint8_t TCC = 0;
 
     initproc();
-    printcol("\nType 'help' for a list of commands.", VGA_COLOR_GREEN);
-    print("\n");
+    
+    if (shell != 99) {printcol("\nType 'help' for a list of commands.\n", VGA_COLOR_GREEN);}
+
+    else if (shell == 99) {print("\nDear me, you seem to have forgot to make a shell for TOUR. Don't be lazy"); while(1) {if(shell != 99) {break;}}} // No shell.
+
     while (1) {
 
 		if (shell == 0) { // Fun stuff to mess around when bored.
@@ -1639,7 +2244,6 @@ void kernel_main(void) {
             print(current_directory);
             input(" % ", buff, buff + 1024);}
         else if (shell == 3) {input("$ ", buff, buff + 1024);} // The standard
-        else if (shell != 99) {print("Welp, there's nothing to do now");} // No shell.
 
         str(buff, "help", HELP);
         str(buff, "ver", VER);
@@ -1657,9 +2261,13 @@ void kernel_main(void) {
         STRPOKE = StringPrefixMatch(buff, "strpoke ");
         str(buff, "panic", TSTPNC);
         str(buff, "regdump", REGDUMP);
-        LIST = strings_match(buff, "list") || StringPrefixMatch(buff, "list ");        
-        READ = StringPrefixMatch(buff, "read ");
-        CHDIR = strings_match(buff, "chdir") || StringPrefixMatch(buff, "chdir ");
+        LIST = strings_match(buff, "list") || StringPrefixMatch(buff, "list ") ||
+               strings_match(buff, "ls")   || StringPrefixMatch(buff, "ls ");
+        READ = strings_match(buff, "read") || StringPrefixMatch(buff, "read ") ||
+               strings_match(buff, "cat")  || StringPrefixMatch(buff, "cat ");
+        CHDIR = strings_match(buff, "chdir") || StringPrefixMatch(buff, "chdir ") ||
+                strings_match(buff, "cd")    || StringPrefixMatch(buff, "cd ");
+
         RUN = strings_match(buff, "run") || StringPrefixMatch(buff, "run ");
         RUN = strings_match(buff, "run") || StringPrefixMatch(buff, "run ");
         BCOL = strings_match(buff, "bcol") || StringPrefixMatch(buff, "bcol ");
@@ -1676,6 +2284,7 @@ void kernel_main(void) {
         RM = strings_match(buff, "rm") || StringPrefixMatch(buff, "rm ");
         MKDIR = strings_match(buff, "mkdir") || StringPrefixMatch(buff, "mkdir ");
         str(buff, "edit", EDIT);
+        TCC = strings_match(buff, "tcc") || StringPrefixMatch(buff, "tcc ");
 
         if (HELP != 0) { help(); }
         else if (VER != 0) { ver(); }
@@ -1711,6 +2320,7 @@ void kernel_main(void) {
         else if (RM != 0) {rm(buff);}
         else if (MKDIR != 0) {mkdir(buff);}
         else if (EDIT != 0) {edit();}
+        else if (TCC != 0) { tinycc(buff); }
 
         else if (buff[0] == '\0') {print("\n");}
         else { 

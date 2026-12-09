@@ -53,7 +53,19 @@ def makedisk():
         DISK,
         "511M"
     ])
+    
+def run_nvme():
+    run([
+        "qemu-system-i386",
+        "-m", "128M",
+        "-cdrom", "tour-grub.iso",
+        "-drive", "file=src/disk.img,format=raw,if=none,id=disk",
+        "-device", "nvme,drive=disk,serial=PLACEHOLDER",
+        "-rtc", f"base={subprocess.check_output(['date', '-u', '+%Y-%m-%dT%H:%M:%S'], text=True).strip()}",
+        "-boot", "d"
+    ])
 
+    
 def run_without_disk():
     run(["make", "run"], SRC)
 
@@ -94,12 +106,15 @@ os.system("clear")
 
 print("Warning: Please run in main kernel folder\n")
 print("(1) Build")
-print("(2) Run (with disk)")
-print("(3) Clean")
-print("(4) Make disk")
-print("(5) Run (without disk)")
-print("\n\n(6) Build tlibc/testprog")
-print("(7) Put test.elf in src/disk.img")
+print("(2) Run (with SATA)")
+print("(3) Run (with NVMe)")
+print("(4) Clean")
+print("(5) Make disk")
+print("(6) Run (without disk)")
+
+
+print("\n\n(7) Build tlibc/testprog")
+print("(8) Put test.elf in src/disk.img")
 print("(Q) Quit")
 
 u = input(":: ")
@@ -109,14 +124,16 @@ if u == "1":
 elif u == "2":
     rundisk()
 elif u == "3":
-    clean()
+    run_nvme()
 elif u == "4":
-    makedisk()
+    clean()
 elif u == "5":
-    run_without_disk()
+    makedisk()
 elif u == "6":
-    buildelf()
+    run_without_disk()
 elif u == "7":
+    buildelf()
+elif u == "8":
     shovelf()
 elif u.lower() == "q":
     sys.exit(0)

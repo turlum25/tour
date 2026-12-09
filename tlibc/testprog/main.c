@@ -1,6 +1,5 @@
-#include "../tour.h"
+#include "../ring3.h"
 int _main(void) {
-	char buff[20];
-	for(;;) {print(": "); input(buff); print(buff); }
-	
+	print("Hello world!");
+	exit(0);
 }

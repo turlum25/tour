@@ -23,7 +23,7 @@ void pic_remap()
 
 
     // enable keyboard only
-    outb(0x21,0xFD);
+    outb(0x21,0xFC);
 
     // disable slave
     outb(0xA1,0xFF);

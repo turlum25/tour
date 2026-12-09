@@ -1,25 +1,58 @@
+#ifndef TOUR_H
+#define TOUR_H
+
 #include <stdint.h>
 
-void print(const char *text) {
+#define PRINT    0x00140cb3
+#define INPUTASM 0x00144b5e
+#define SLEEP    0x001019ea
+
+#define STR2(x) #x
+#define STR(x) STR2(x)
+
+static inline void r0print(const char *message) {
     asm volatile (
-        "push %0\n\t"
-        "mov $0x0010744c, %%eax\n\t"
-        "call %%eax\n\t"
-        "add $4, %%esp"
+        "pushl %0\n\t"
+        "movl $" STR(PRINT) ", %%eax\n\t"
+        "call *%%eax\n\t"
+        "addl $4, %%esp\n\t"
         :
-        : "r"(text)
-        : "eax", "memory"
+        : "r"(message)
+        : "eax", "ecx", "edx", "memory", "cc"
     );
 }
 
-void input(char *buffer) {
+static inline void r0input(char *buffer) {
     asm volatile (
         "pushl %0\n\t"
-        "movl $0x0010b25f, %%eax\n\t"
+        "movl $" STR(INPUTASM) ", %%eax\n\t"
         "call *%%eax\n\t"
-        "addl $4, %%esp"
+        "addl $4, %%esp\n\t"
         :
         : "r"(buffer)
-        : "eax", "ecx", "edx", "cc", "memory"
+        : "eax", "ecx", "edx", "memory", "cc"
     );
 }
+
+static inline void r0sleep(uint32_t seconds) {
+    asm volatile (
+        "pushl %0\n\t"
+        "movl $" STR(SLEEP) ", %%eax\n\t"
+        "call *%%eax\n\t"
+        "addl $4, %%esp\n\t"
+        :
+        : "r"(seconds)
+        : "eax", "ecx", "edx", "memory", "cc"
+    );
+}
+
+static inline uint32_t r0strlen(const char *string) {
+    uint32_t length = 0;
+
+    while (string[length] != '\0')
+        length++;
+
+    return length;
+}
+
+#endif

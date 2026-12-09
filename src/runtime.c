@@ -642,16 +642,23 @@ long long strtoll(const char *nptr, char **endptr, int base) {
 int errno = 0;
 
 void *realloc(void *ptr, size_t size) {
-    if (ptr == NULL) return malloc(size);
-    if (size == 0) { free(ptr); return NULL; }
-    heap_block_t *block = (heap_block_t *)ptr - 1;
-    if (block->magic != HEAP_MAGIC) return NULL;
-    if (block->size >= size) return ptr;
-    void *new_ptr = malloc(size);
+    if (ptr == NULL) return kmalloc(size);
+    if (size == 0) { kfree(ptr); return NULL; }
+
+    unsigned int *hdr = (unsigned int *)((unsigned char *)ptr - 24);
+    if (hdr[1] != 0x48454150u) {
+        void *fresh = kmalloc(size);
+        if (fresh) memcpy(fresh, ptr, size);
+        return fresh;
+    }
+
+    unsigned int old_size = hdr[0];
+    if (old_size >= size) return ptr;
+
+    void *new_ptr = kmalloc(size);
     if (new_ptr != NULL) {
-        memcpy(new_ptr, ptr, block->size);
-        free(ptr);
+        memcpy(new_ptr, ptr, old_size);
+        kfree(ptr);
     }
     return new_ptr;
 }
-

@@ -1,11 +1,19 @@
+section .bss
+saved_esp: resd 1
+
+section .text
 global idt_load
 global keyboard_stub
+global timer_stub
 global isr_stub_table
 global linux_syscall_handler
+global asm_enter_ring3
+global elf32_exit_to_kernel
 
 extern keyboard_handler
 extern isr_exception_handler
 extern linux_syscall_dispatch
+extern irq0_handler
 
 idt_load:
     mov eax, [esp+4]
@@ -62,12 +70,25 @@ ISR_NOERR 31
 
 isr_common_stub:
     pusha
-    mov eax, [esp+32]
-    mov ebx, [esp+36]
-    push ebx
-    push eax
+    push ds
+    push es
+    push fs
+    push gs
+
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+
+    push esp
     call isr_exception_handler
-    add esp, 8
+    add esp, 4
+
+    pop gs
+    pop fs
+    pop es
+    pop ds
     popa
     add esp, 8
     iretd
@@ -80,10 +101,52 @@ isr_stub_table:
 
 keyboard_stub:
     pusha
+    push ds
+    push es
+    push fs
+    push gs
+
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+
     call keyboard_handler
-    popa
+
     mov al, 0x20
     out 0x20, al
+
+    pop gs
+    pop fs
+    pop es
+    pop ds
+    popa
+    iretd
+
+timer_stub:
+    pusha
+    push ds
+    push es
+    push fs
+    push gs
+
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+
+    mov al, 0x20
+    out 0x20, al
+
+    call irq0_handler
+
+    pop gs
+    pop fs
+    pop es
+    pop ds
+    popa
     iretd
 
 linux_syscall_handler:
@@ -91,14 +154,74 @@ linux_syscall_handler:
     push ecx
     push edx
     push ebx
+    push ds
+    push es
+    push fs
+    push gs
+
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+
     push edx
     push ecx
     push ebx
-    push eax
+    push dword [esp + 40]
     call linux_syscall_dispatch
     add esp, 16
+
+
+    pop gs
+    pop fs
+    pop es
+    pop ds
     pop ebx
     pop edx
     pop ecx
-    pop eax
+    add esp, 4
     iretd
+
+asm_enter_ring3:
+    mov eax, [esp + 4]
+    mov ecx, [esp + 8]
+
+    push ebp
+    push ebx
+    push esi
+    push edi
+    mov [saved_esp], esp
+
+    cli
+    mov dx, 0x23
+    mov ds, dx
+    mov es, dx
+    mov fs, dx
+    mov gs, dx
+
+    push 0x23
+    push ecx
+    pushfd
+    pop edx
+    or edx, 0x200
+    push edx
+    push 0x1B
+    push eax
+    iretd
+
+elf32_exit_to_kernel:
+    cli
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+
+    mov esp, [saved_esp]
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    sti
+    ret

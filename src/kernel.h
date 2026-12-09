@@ -48,6 +48,8 @@ int strncmp(const char *s1, const char *s2, size_t n);
 char *strcpy(char *dst, const char *src);
 char *strncpy(char *destination, const char *source, size_t count);
 char *strtok(char *text, const char *delimiters);
+void run(const char *file);
+void ring0run(const char *file);
 
 void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
 

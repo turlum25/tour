@@ -49,13 +49,16 @@ C_SRCS = \
     mm/heap.c \
     mm/paging.c \
     mm/pmm.c \
-    syscalls/syscall.c 
+    syscalls/syscall.c\
+    system/task.c 
 
 OBJ = $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS)) \
       $(LWEXT4_OBJ) \
       $(WASM_OBJ) \
       $(OBJ_DIR)/multiboot_asm.o \
-      $(OBJ_DIR)/idt/idt_asm.o
+      $(OBJ_DIR)/idt/idt_asm.o \
+      $(OBJ_DIR)/system/task_asm.o
+
 
 .DEFAULT_GOAL := all
 
@@ -76,6 +79,11 @@ $(OBJ_DIR)/multiboot_asm.o: multiboot.asm | $(OBJ_DIR)
 objects/idt/idt_asm.o: idt/idt_asm.asm
 	mkdir -p objects/idt
 	nasm -f elf32 $< -o $@
+
+objects/system/task_asm.o: system/task_asm.asm
+	mkdir -p objects/system
+	$(NASM) -f elf32 $< -o $@
+
 
 boot.bin: boot.asm
 	$(NASM) -f bin $< -o $@

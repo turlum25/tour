@@ -1,8 +1,7 @@
 OUTPUT_FORMAT("elf32-i386")
-ENTRY(_main)
+ENTRY(_start)
 
-SECTIONS
-{
+SECTIONS {
     . = 0x00400000;
 
     .text : { *(.text*) }

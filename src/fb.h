@@ -352,5 +352,34 @@ static inline void clear_screen_reset_cursor(void)
     vga_text_offset = 0;
 }
 
+static inline void fb_draw_cursor(void)
+{
+    unsigned int x, y;
+
+    if (!fb_addr) return;
+
+    x = (cursor_index % cols) * GLYPH_W;
+    y = (cursor_index / cols) * GLYPH_H + GLYPH_H - 2;
+
+    for (unsigned int i = 2; i < GLYPH_W - 2; i++)
+        put_pixel(x + i, y, current_fg);
+}
+
 // void print_text(const char *t) {fb_print(t, VGA_WHITE);}
+
+static inline void sys_fb_blit(const uint32_t *buf, unsigned int w, unsigned int h) {
+    if (!fb_addr || !buf || fb_bpp != 32) return;
+    unsigned int ox = (fb_width > w) ? (fb_width - w) / 2 : 0;
+    unsigned int oy = (fb_height > h) ? (fb_height - h) / 2 : 0;
+    unsigned int copy_w = (w > fb_width) ? fb_width : w;
+    unsigned int copy_h = (h > fb_height) ? fb_height : h;
+    for (unsigned int y = 0; y < copy_h; y++) {
+        uint32_t *dst = (uint32_t *)(fb_addr + (oy + y) * fb_pitch) + ox;
+        const uint32_t *src = buf + y * w;
+        for (unsigned int x = 0; x < copy_w; x++) {
+            dst[x] = src[x];
+        }
+    }
+}
+
 #endif

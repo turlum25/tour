@@ -3,6 +3,9 @@
 #include "../drivers/sleep/sleep.h"
 #include "../headers/stdint.h"
 #include "../headers/stddef.h"
+#include "../system/task.h"
+#include "../mm/paging.h"
+
 
 struct idt_entry idt[256];
 struct idt_ptr idtp;
@@ -27,19 +30,49 @@ void idt_set_gate(
     idt[n].base_high = (handler >> 16) & 0xFFFF;
 }
 
-void isr_exception_handler(unsigned int vector, unsigned int error_code)
+typedef struct {
+    uint32_t gs, fs, es, ds;
+    uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax;
+    uint32_t vector, error_code;
+    uint32_t eip, cs, eflags, user_esp, user_ss;
+} __attribute__((packed)) regs_t;
+
+void isr_exception_handler(regs_t *r)
 {
-    print_text("\nUnhandled CPU exception: ");
-    print_uint(vector);
-    print_text(" (error code: ");
-    print_uint(error_code);
-    print_text(")\nSystem halted.\n");
+    if (r->vector == 14) {
+        uint32_t fault_addr;
+        asm volatile("mov %%cr2, %0" : "=r"(fault_addr));
+        if (paging_handle_page_fault(fault_addr, r->error_code)) {
+            return;
+        }
+    }
+
+    uint32_t cr2, cr3;
+    asm volatile("mov %%cr2, %0" : "=r"(cr2));
+    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+
+    print_text("\nEXC "); print_uint(r->vector);
+    print_text(" ERR="); print_hex(r->error_code);
+    print_text(" EIP="); print_hex(r->eip);
+    print_text(" CS=");  print_hex(r->cs);
+    print_text("\nEAX="); print_hex(r->eax);
+    print_text(" EBX="); print_hex(r->ebx);
+    print_text(" ECX="); print_hex(r->ecx);
+    print_text(" EDX="); print_hex(r->edx);
+    print_text("\nESI="); print_hex(r->esi);
+    print_text(" EDI="); print_hex(r->edi);
+    print_text(" EBP="); print_hex(r->ebp);
+    print_text(" UESP="); print_hex(r->user_esp);
+    print_text("\nCR2="); print_hex(cr2);
+    print_text(" CR3="); print_hex(cr3);
+    print_text("\nSystem halted.\n");
 
     asm volatile("cli");
     while (1) {
         asm volatile("hlt");
     }
 }
+
 
 void idt_init()
 {
@@ -55,9 +88,7 @@ void idt_init()
         idt_set_gate(i, (unsigned int)isr_stub_table[i], 0x08, 0x8E);
     }
 
-    // --- CONNECT THE TIMER GAP ---
-    // Registers the timer handler to Vector 32 (IRQ 0) right before the keyboard
-    idt_set_gate(32, (unsigned int)timer_handler, 0x08, 0x8E); 
+    idt_set_gate(32, (unsigned int)timer_stub, 0x08, 0x8E); 
 
     idt_set_gate(33, (unsigned int)keyboard_stub, 0x08, 0x8E);
     idt_set_gate(128, (unsigned int)linux_syscall_handler, 0x08, 0xEE);
@@ -68,6 +99,11 @@ void idt_init()
     idt_load((unsigned int)&idtp);
 }
 
+static unsigned int sched_ticks = 0;
 void irq0_handler(void) {
     timer_handler();
+    if (++sched_ticks >= 10) {
+        sched_ticks = 0;
+        task_schedule();
+    }
 }

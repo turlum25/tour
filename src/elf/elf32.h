@@ -31,4 +31,9 @@ void elf32_run(unsigned int entry);
 // anything if loading failed.
 int elf32_load_and_run(const unsigned char* image, unsigned int image_size);
 
+int elf32_load_dir(unsigned int target_cr3, const unsigned char* image, unsigned int image_size, unsigned int* out_entry);
+void ring0_elf32_run(unsigned int entry);
+int ring0_elf32_load_and_run(const unsigned char* image, unsigned int image_size);
+
+
 #endif

@@ -2,6 +2,31 @@
 #include "../mm/heap.h"
 #include "../kernel.h"
 #include "../keyboard.h"
+#include "../fb.h"
+#include "../drivers/sleep/sleep.h"
+#include "../system/task.h"
+
+extern unsigned char kbd_raw_pop(void);
+extern void sleep(unsigned int seconds);
+extern void elf32_exit_to_kernel(void);
+extern char SeeData[1024];
+extern int strsee(unsigned int sector_num);
+extern int strwrite(unsigned int sector_num, const char *data);
+extern int nvmesee(unsigned int sector_num);
+extern int nvmewrite(unsigned int sector_num, const char *data);
+extern int sys_fs_read(const char *path, char *out_buf, unsigned int max_len);
+extern int sys_fs_write(const char *path, const void *data, unsigned int len, int append);
+extern int sys_fs_mkdir(const char *path);
+extern int sys_fs_rm(const char *path);
+extern int sys_fs_readdir(const char *path, unsigned int index, char *out_name, int *out_is_dir);
+extern int sys_fs_stat(const char *path, unsigned int *out_size, int *out_is_dir);
+extern unsigned int sys_rtc_unix_time(void);
+extern void inputasm(char *buffer);
+
+
+
+
+static unsigned int current_drive = 0; // 0 = NVMe, 1 = SATA
 
 static void sys_panic(void)
 {
@@ -75,8 +100,122 @@ unsigned int linux_syscall_dispatch(
     unsigned int ebx,
     unsigned int ecx,
     unsigned int edx
-) {}
+) {	asm volatile("sti");
+    switch (num) {
+        case 1:
+            print((const char *)ebx);
+            break;
+
+        case 2:
+            inputasm((char *)ebx);
+            break;
+
+        case 3:
+            run((const char *)ebx);
+            break;
+        case 4:
+            sleep(ebx);
+            break;
+        case 5:
+            task_exit((int)ebx);
+            break;
+
+
+        case 6: {
+            int ok = (current_drive == 0) ? nvmesee(ebx) : strsee(ebx);
+            if (!ok) return 0;
+            char *dst = (char *)ecx;
+            if (dst) {
+                unsigned int i = 0;
+                while (i < 1023 && SeeData[i] != '\0') {
+                    dst[i] = SeeData[i];
+                    i++;
+                }
+                dst[i] = '\0';
+            }
+            return 1;
+        }
+
+        case 7:
+            if (current_drive == 0) {
+                return (unsigned int)nvmewrite(ebx, (const char *)ecx);
+            } else {
+                return (unsigned int)strwrite(ebx, (const char *)ecx);
+            }
+
+        case 8:
+            current_drive = (ebx == 1) ? 1 : 0;
+            return current_drive;
+                case 9:
+            return (unsigned int)sys_fs_read((const char *)ebx, (char *)ecx, edx);
+
+        case 10:
+            return (unsigned int)sys_fs_write((const char *)ebx, (const void *)ecx, edx, 0);
+
+        case 11:
+            return (unsigned int)sys_fs_mkdir((const char *)ebx);
+
+        case 12:
+            return (unsigned int)sys_fs_rm((const char *)ebx);
+            
+        case 13: {
+            typedef struct { char name[256]; int is_dir; } k_dirent_t;
+            k_dirent_t *ent = (k_dirent_t *)edx;
+            if (!ent) return (unsigned int)-1;
+            return (unsigned int)sys_fs_readdir((const char *)ebx, ecx, ent->name, &ent->is_dir);
+        }
+
+        case 14: {
+            typedef struct { unsigned int size; int is_dir; } k_stat_t;
+            k_stat_t *st = (k_stat_t *)ecx;
+            if (!st) return (unsigned int)-1;
+            return (unsigned int)sys_fs_stat((const char *)ebx, &st->size, &st->is_dir);
+        }
+
+        case 15:
+            return sys_rtc_unix_time();
+
+        case 16:
+            msleep(ebx);
+            return 0;
+        case 17:
+            timer_init(ebx);
+            return 0;
+
+        case 18:
+            return (unsigned int)get_ticks();
+
+        case 19: {
+            const uint32_t *buf = (const uint32_t *)ebx;
+            unsigned int w = ecx;
+            unsigned int h = edx;
+            if (!fb_addr || !buf || fb_bpp != 32) return 0;
+            unsigned int ox = (fb_width > w) ? (fb_width - w) / 2 : 0;
+            unsigned int oy = (fb_height > h) ? (fb_height - h) / 2 : 0;
+            unsigned int copy_w = (w > fb_width) ? fb_width : w;
+            unsigned int copy_h = (h > fb_height) ? fb_height : h;
+            for (unsigned int y = 0; y < copy_h; y++) {
+                uint32_t *dst = (uint32_t *)(fb_addr + (oy + y) * fb_pitch) + ox;
+                const uint32_t *src = buf + y * w;
+                for (unsigned int x = 0; x < copy_w; x++) {
+                    dst[x] = src[x];
+                }
+            }
+            return 1;
+        }
+        case 20:
+            return (unsigned int)kbd_raw_pop();
 
 
 
 
+
+        default:
+            print_text("Unknown syscall: ");
+            print_uint(num);
+            print_text("\n");
+            break;
+    }
+
+    return 0;
+}

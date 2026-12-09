@@ -96,12 +96,32 @@ void ps2_init()
     }
 }
 
+
+static volatile unsigned char raw_scancode_buf[64];
+static volatile unsigned int raw_scancode_head = 0;
+static volatile unsigned int raw_scancode_tail = 0;
+
+unsigned char kbd_raw_pop(void) {
+    if (raw_scancode_tail == raw_scancode_head) return 0;
+    unsigned char sc = raw_scancode_buf[raw_scancode_tail];
+    raw_scancode_tail = (raw_scancode_tail + 1) & 63;
+    return sc;
+}
+
+
 // called from keyboard_stub (idt_asm.asm) on every IRQ1.
 // keyboard_stub sends the PIC EOI and does iretd AFTER this returns,
 // so this function must always return normally - never block/loop here.
 void keyboard_handler()
 {
     unsigned char scancode = inb(PS2_DATA_PORT);
+    
+    unsigned int next_raw = (raw_scancode_head + 1) & 63;
+    if (next_raw != raw_scancode_tail) {
+        raw_scancode_buf[raw_scancode_head] = scancode;
+        raw_scancode_head = next_raw;
+    }
+
 
     if (scancode == SCANCODE_EXTENDED_PREFIX) {
         extended_prefix = 1;
