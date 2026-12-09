@@ -70,6 +70,7 @@ list                  - Basically LS. List files. LS works too
 chdir                 - Basically CD. Switch between directories. CD works too
 edit                  - Edit and create files. WILL NOT WORK ON ALREADY EXISTING FILES! Use ::save to exit
 rm                    - Delete files or directories. Use -f to remove folders. Usage: use like linux does i guess
+view                  - Sets .raw image as terminal background
 mkdir                 - Create folders
 read                  - Read contents of files in text. Basically CAT
 
