@@ -13,6 +13,8 @@ This operating system was made to be modular but it's basically spaghetti code t
 
 Re: Everything other than main.c is practically not spaghetti code.
 
+# What does TOUR have?
+
 
 - Detect total RAM and how much RAM is taken
 - Detect and write username and hostname in disk (Username: sector 10, hostname: sector 9)
