@@ -124,8 +124,6 @@ It's in /sata and /nvme. If /sata is not mounted, it's empty, same goes to NVMe.
 
 Oh yes it can! TOUR runs really well in my laptop (Xiaomi Notebook Air 13.3 2016). If it can run on that, then it can run on *your* computer too!
 
-But there is obviously a catch: My terrible bootloader obviously will never work for real silicon. So, simply use the GRUB version.
-
 # Common questions
 
 - Wen eta better TOUR bootloadr?
