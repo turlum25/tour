@@ -1141,6 +1141,7 @@ int initproc() {
     sleep(0.5);
     
     print("[SATA] Initialising SATA... ");
+	paging_map_region(0xFEBF1000u, 0x10000u);
     if (sata_detect_device(&primary_sata_master, 0x1F0, 0x3F6, 0)) {
         printcol("OK", VGA_GREEN);
         mounted = 1;
