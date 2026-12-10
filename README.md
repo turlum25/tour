@@ -99,6 +99,17 @@ bcol                 - Change color of console background
 pxl                  - Mess around with framebuffer
 ```
 
+# How to use TinyCC in TOUR?
+
+First off, run option 5 in TOUR to make and format your disk to ext4
+
+Then, uhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+
+Shove /tlibc entirely into src/disk.img
+
+Then enjoy.
+
+
 # "Oh, where's program support? I'll cry and scream if you don't have it!"
 
 Shut up. And yes, TOUR now has the most garbage ELF32 support known to man! It even has its own libc which can compile Linux programs, with its built in *tcc* command, yes, we have a full compiler now, and it works! Don't loop your programs or you're stuck, kids.
