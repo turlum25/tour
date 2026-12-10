@@ -32,13 +32,26 @@ static inline int getopt(int argc, char *const argv[], const char *optstring) {
 }
 static jmp_buf _tlibc_fork_buf;
 static int _tlibc_fork_active = 0;
-static __attribute__((noinline)) pid_t fork(void) { _tlibc_fork_active = 1; return setjmp(_tlibc_fork_buf); }
+static __attribute__((noinline)) pid_t fork(void) {
+    unsigned int *fp = (unsigned int *)__builtin_frame_address(0);
+    unsigned int ebx_val, esi_val, edi_val;
+    __asm__ volatile ("movl %%ebx, %0; movl %%esi, %1; movl %%edi, %2"
+                      : "=r"(ebx_val), "=r"(esi_val), "=r"(edi_val));
+    _tlibc_fork_buf[0] = ebx_val;
+    _tlibc_fork_buf[1] = esi_val;
+    _tlibc_fork_buf[2] = edi_val;
+    _tlibc_fork_buf[3] = fp[0];
+    _tlibc_fork_buf[4] = (unsigned int)(fp + 2);
+    _tlibc_fork_buf[5] = fp[1];
+    _tlibc_fork_active = 1;
+    return 0;
+}
 static inline int _tlibc_try_run(const char *path) {
     struct { unsigned int size; int is_dir; } st;
     int ret = -1;
-    asm volatile ("mov $14, %%eax; int $0x80" : "=a"(ret) : "b"(path), "c"(&st) : "memory");
+    __asm__ volatile ("mov $14, %%eax; int $0x80" : "=a"(ret) : "b"(path), "c"(&st) : "memory");
     if (ret != 0 || st.is_dir) return -1;
-    asm volatile ("mov $3, %%eax; int $0x80" : : "b"(path) : "memory");
+    __asm__ volatile ("mov $3, %%eax; int $0x80" : : "b"(path) : "memory");
     return 0;
 }
 static __attribute__((noinline)) int execvp(const char *file, char *const argv[]) {
@@ -57,6 +70,10 @@ static __attribute__((noinline)) int execvp(const char *file, char *const argv[]
     hdr[1] = (unsigned int)argc;
     char cand[256];
     int ok = _tlibc_try_run(file);
+    if (ok < 0 && file[0] != '/') {
+        strcpy(cand, "/nvme/bin/"); strcat(cand, file);
+        ok = _tlibc_try_run(cand);
+    }
     if (ok < 0 && file[0] != '/') {
         strcpy(cand, "/nvme/bin/"); strcat(cand, file); strcat(cand, ".elf");
         ok = _tlibc_try_run(cand);
@@ -84,7 +101,7 @@ static inline char *getcwd(char *buf, size_t size) {
     buf[i] = 0;
     return buf;
 }
-static inline void _exit(int status) { asm volatile ("mov $5, %%eax; int $0x80" : : "b"(status) : "memory"); while (1); }
+static inline void _exit(int status) { __asm__ volatile ("mov $5, %%eax; int $0x80" : : "b"(status) : "memory"); while (1); }
 #define no_argument       0
 #define required_argument 1
 #define optional_argument 2
@@ -94,17 +111,17 @@ typedef unsigned int useconds_t;
 static inline int usleep(useconds_t usec) {
     unsigned int ms = (usec + 999u) / 1000u;
     if (ms == 0) return 0;
-    asm volatile ("mov $16, %%eax; int $0x80" : : "b"(ms) : "memory");
+    __asm__ volatile ("mov $16, %%eax; int $0x80" : : "b"(ms) : "memory");
     return 0;
 }
 static inline unsigned int sleep(unsigned int seconds) {
     if (seconds > 0) {
-        asm volatile ("mov $16, %%eax; int $0x80" : : "b"(seconds * 1000u) : "memory");
+        __asm__ volatile ("mov $16, %%eax; int $0x80" : : "b"(seconds * 1000u) : "memory");
     }
     return 0;
 }
 static inline int timer_reinit(unsigned int frequency) {
-    asm volatile ("mov $17, %%eax; int $0x80" : : "b"(frequency) : "memory");
+    __asm__ volatile ("mov $17, %%eax; int $0x80" : : "b"(frequency) : "memory");
     return 0;
 }
 #endif
