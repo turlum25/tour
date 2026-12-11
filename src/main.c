@@ -373,11 +373,76 @@ void charis(char *dest, const char *src) {
     while ((*dest++ = *src++));
 }
 
+static void resolve_fs_path(const char *path, char *out) {
+    if (!path || path[0] == '\0') {
+        strcpy(out, current_directory);
+        return;
+    }
+
+    char temp[512];
+    if (path[0] == '/') {
+        strcpy(temp, path);
+    } else {
+        strcpy(temp, current_directory);
+        size_t len = strlen(temp);
+        if (len > 1 && temp[len - 1] != '/') {
+            temp[len++] = '/';
+            temp[len] = '\0';
+        }
+        strcpy(temp + len, path);
+    }
+
+    char *parts[32];
+    int depth = 0;
+    char *p = temp;
+    while (*p) {
+        while (*p == '/') *p++ = '\0';
+        if (*p == '\0') break;
+        char *seg = p;
+        while (*p && *p != '/') p++;
+        if (*p == '/') *p++ = '\0';
+
+        if (strcmp(seg, ".") == 0) {
+            continue;
+        } else if (strcmp(seg, "..") == 0) {
+            if (depth > 0) depth--;
+        } else if (depth < 32) {
+            parts[depth++] = seg;
+        }
+    }
+
+    if (depth == 0) {
+        strcpy(out, "/");
+        return;
+    }
+
+    size_t pos = 0;
+    for (int i = 0; i < depth && pos < 250; i++) {
+        out[pos++] = '/';
+        size_t slen = strlen(parts[i]);
+        if (pos + slen >= 255) slen = 255 - pos;
+        memcpy(out + pos, parts[i], slen);
+        pos += slen;
+    }
+    out[pos] = '\0';
+}
+
 int sys_fs_read(const char *path, char *out_buf, size_t max_len) {
+    char resolved[256];
+    resolve_fs_path(path, resolved);
     size_t out_read = 0;
-    if (!fs_read(path, out_buf, max_len, &out_read)) return -1;
+    if (!fs_read(resolved, out_buf, max_len, &out_read)) return -1;
     return (int)out_read;
 }
+
+int sys_fs_read_at(const char *path, char *out_buf, size_t max_len, size_t offset) {
+    char resolved[256];
+    resolve_fs_path(path, resolved);
+    size_t out_read = 0;
+    if (!fs_read_at(resolved, out_buf, max_len, offset, &out_read)) return -1;
+    return (int)out_read;
+}
+
 
 int sys_fs_write(const char *path, const void *data, size_t len, int append) {
     return fs_write(path, data, len, append) ? (int)len : -1;
@@ -418,10 +483,12 @@ int sys_fs_readdir(const char *path, unsigned int index, char *out_name, int *ou
 }
 
 int sys_fs_stat(const char *path, unsigned int *out_size, int *out_is_dir) {
-    if (!fs_path_valid(path)) return -1;
+    char resolved[256];
+    resolve_fs_path(path, resolved);
+    if (!fs_path_valid(resolved)) return -1;
 
     ext4_dir d;
-    if (ext4_dir_open(&d, path) == EOK) {
+    if (ext4_dir_open(&d, resolved) == EOK) {
         ext4_dir_close(&d);
         if (out_size) *out_size = 0;
         if (out_is_dir) *out_is_dir = 1;
@@ -429,7 +496,7 @@ int sys_fs_stat(const char *path, unsigned int *out_size, int *out_is_dir) {
     }
 
     ext4_file f;
-    if (ext4_fopen(&f, path, "rb") == EOK) {
+    if (ext4_fopen(&f, resolved, "rb") == EOK) {
         if (out_size) *out_size = (unsigned int)ext4_fsize(&f);
         if (out_is_dir) *out_is_dir = 0;
         ext4_fclose(&f);
@@ -1141,7 +1208,7 @@ int initproc() {
     sleep(0.5);
     
     print("[SATA] Initialising SATA... ");
-	paging_map_region(0xFEBF1000u, 0x10000u);
+    paging_map_region(0xFEBF1000u, 0x10000u);
     if (sata_detect_device(&primary_sata_master, 0x1F0, 0x3F6, 0)) {
         printcol("OK", VGA_GREEN);
         mounted = 1;
@@ -2100,6 +2167,9 @@ static void tinycc(const char *command) {
     tcc_add_library_path(s, "/sata/tlibc");
 
     tcc_set_output_type(s, out_path[0] != '\0' ? TCC_OUTPUT_EXE : TCC_OUTPUT_MEMORY);
+    if (tcc_add_file(s, "/nvme/tlibc/crt1.o") < 0) {
+        tcc_add_file(s, "/sata/tlibc/crt1.o");
+    }
 
     int ok = 1;
     for (int i = 0; i < input_count && ok; i++) {

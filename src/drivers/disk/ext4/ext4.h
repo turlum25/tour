@@ -289,6 +289,41 @@ static inline int fs_read(const char *path, char *out_buf,
     return 1;
 }
 
+static inline int fs_read_at(const char *path, void *out_buf,
+                             size_t max_len, size_t offset, size_t *out_read)
+{
+    if (!fs_path_valid(path) || !out_buf || max_len == 0) {
+        return 0;
+    }
+
+    ext4_file f;
+
+    if (ext4_fopen(&f, path, "rb") != EOK) {
+        return 0;
+    }
+
+    if (offset > 0 && ext4_fseek(&f, (int64_t)offset, SEEK_SET) != EOK) {
+        ext4_fclose(&f);
+        return 0;
+    }
+
+    size_t br = 0;
+    int rc = ext4_fread(&f, out_buf, max_len, &br);
+
+    ext4_fclose(&f);
+
+    if (rc != EOK) {
+        return 0;
+    }
+
+    if (out_read) {
+        *out_read = br;
+    }
+
+    return 1;
+}
+
+
 static inline int fs_mkdir(const char *path)
 {
     if (!fs_path_valid(path)) {

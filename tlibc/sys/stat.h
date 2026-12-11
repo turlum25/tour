@@ -27,16 +27,20 @@ struct stat {
     long         st_ctime;
 };
 static inline int stat(const char *path, struct stat *buf) {
-    int fd = -1;
-    asm volatile ("mov $6, %%eax; int $0x80" : "=a"(fd) : "b"(path), "c"(0) : "memory");
-    if (fd < 0) return -1;
+    if (!path || !path[0]) return -1;
+    struct { unsigned int size; int is_dir; } st = {0, 0};
+    int ret = -1;
+    __asm__ volatile ("mov $14, %%eax; int $0x80" : "=a"(ret) : "b"(path), "c"(&st) : "memory");
+    if (ret != 0) return -1;
     if (buf) {
         for (unsigned int i = 0; i < sizeof(*buf); i++) ((char *)buf)[i] = 0;
-        buf->st_mode = S_IFREG | 0755;
+        buf->st_mode = st.is_dir ? (S_IFDIR | 0755) : (S_IFREG | 0755);
+        buf->st_size = (off_t)st.size;
     }
-    asm volatile ("mov $9, %%eax; int $0x80" : : "b"(fd) : "memory");
     return 0;
 }
+
+
 static inline int lstat(const char *path, struct stat *buf) { return stat(path, buf); }
 static inline int fstat(int fd, struct stat *buf) {
     (void)fd;

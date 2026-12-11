@@ -271,87 +271,19 @@ void paging_free_user_directory(unsigned int dir_phys)
 
 int paging_handle_page_fault(unsigned int fault_addr, unsigned int error_code)
 {
-    if ((error_code & 0x5u) != 0x4u) return 0;
+    if ((error_code & 0x1u) != 0u) return 0;
     if (fault_addr < 0x00400000u && fault_addr != 0x003FF000u) return 0;
 
     unsigned int cr3;
     asm volatile("mov %%cr3, %0" : "=r"(cr3));
+    unsigned int kernel_cr3 = (unsigned int)&page_directory[0];
+    if (cr3 == kernel_cr3) return 0;
 
-    if (cr3 == (unsigned int)&page_directory[0]) return 0;
+    asm volatile("mov %0, %%cr3" :: "r"(kernel_cr3) : "memory");
+    void *mapped = paging_map_user_page(cr3, fault_addr & ~0xFFFu);
+    asm volatile("mov %0, %%cr3" :: "r"(cr3) : "memory");
 
-    unsigned int *dir = (unsigned int *)cr3;
-    unsigned int dir_idx = fault_addr >> 22;
-    unsigned int tbl_idx = (fault_addr >> 12) & 0x3FFu;
-    unsigned int uflags = PAGE_PRESENT | PAGE_RW | USERSPACE;
-
-    unsigned int *pt;
-
-    if (fault_addr == 0x003FF000u || fault_addr == 0xBFFFF000u) {
-        if (!(dir[0] & PAGE_PRESENT) || !(dir[0] & USERSPACE)) {
-            return 0;
-        }
-
-        unsigned int *stack_pt = (unsigned int *)(dir[0] & ~0xFFFu);
-        unsigned int stack_entry = stack_pt[1023];
-
-        if (!(stack_entry & PAGE_PRESENT) || !(stack_entry & USERSPACE)) {
-            return 0;
-        }
-
-        unsigned int stack_phys = stack_entry & ~0xFFFu;
-
-        if (!(dir[dir_idx] & PAGE_PRESENT)) {
-            pt = (unsigned int *)pmm_alloc_page();
-            if (!pt) return 0;
-
-            for (unsigned int i = 0; i < ENTRIES_PER_TABLE; i++) {
-                pt[i] = 0;
-            }
-
-            dir[dir_idx] = ((unsigned int)pt) | uflags;
-        } else {
-            if (!(dir[dir_idx] & USERSPACE)) return 0;
-            pt = (unsigned int *)(dir[dir_idx] & ~0xFFFu);
-        }
-
-        if (pt[tbl_idx] & PAGE_PRESENT) return 0;
-
-        pt[tbl_idx] = stack_phys | uflags;
-    } else {
-        if (!(dir[dir_idx] & PAGE_PRESENT)) {
-            pt = (unsigned int *)pmm_alloc_page();
-            if (!pt) return 0;
-
-            for (unsigned int i = 0; i < ENTRIES_PER_TABLE; i++) {
-                pt[i] = 0;
-            }
-
-            dir[dir_idx] = ((unsigned int)pt) | uflags;
-        } else {
-            if (!(dir[dir_idx] & USERSPACE)) {
-                return 0;
-            }
-
-            pt = (unsigned int *)(dir[dir_idx] & ~0xFFFu);
-        }
-
-        if (pt[tbl_idx] & PAGE_PRESENT) {
-            return 0;
-        }
-
-        void *frame = pmm_alloc_page();
-        if (!frame) return 0;
-
-        unsigned char *p = (unsigned char *)frame;
-
-        for (unsigned int b = 0; b < PAGE_SIZE; b++) {
-            p[b] = 0;
-        }
-
-        pt[tbl_idx] = ((unsigned int)frame) | uflags;
-    }
-
+    if (!mapped) return 0;
     asm volatile("invlpg (%0)" :: "r"(fault_addr) : "memory");
-
     return 1;
 }

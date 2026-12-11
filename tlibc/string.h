@@ -123,4 +123,25 @@ static inline char *strtok(char *text, const char *delimiters) {
     return token;
 }
 
+static inline void *malloc(size_t size);
+
+static inline char *strdup(const char *s) {
+    if (!s) return (char *)0;
+    size_t len = strlen(s) + 1;
+    char *copy = (char *)malloc(len);
+    if (copy) memcpy(copy, s, len);
+    return copy;
+}
+
+
+
+static inline char *strrchr(const char *s, int c) {
+    const char *last = (const char *)0;
+    while (*s != 0) {
+        if (*s == (char)c) last = s;
+        s++;
+    }
+    if ((char)c == 0) return (char *)s;
+    return (char *)last;
+}
 #endif

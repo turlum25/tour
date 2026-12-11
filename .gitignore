@@ -1,3 +1,6 @@
 *.img
 *.iso
+src/disk.img
 src/tcc/
+*.wad
+*.WAD

@@ -22,6 +22,8 @@ extern int sys_fs_readdir(const char *path, unsigned int index, char *out_name, 
 extern int sys_fs_stat(const char *path, unsigned int *out_size, int *out_is_dir);
 extern unsigned int sys_rtc_unix_time(void);
 extern void inputasm(char *buffer);
+extern int sys_fs_read_at(const char *path, char *out_buf, size_t max_len, size_t offset);
+
 
 
 
@@ -189,16 +191,20 @@ unsigned int linux_syscall_dispatch(
             const uint32_t *buf = (const uint32_t *)ebx;
             unsigned int w = ecx;
             unsigned int h = edx;
-            if (!fb_addr || !buf || fb_bpp != 32) return 0;
-            unsigned int ox = (fb_width > w) ? (fb_width - w) / 2 : 0;
-            unsigned int oy = (fb_height > h) ? (fb_height - h) / 2 : 0;
-            unsigned int copy_w = (w > fb_width) ? fb_width : w;
-            unsigned int copy_h = (h > fb_height) ? fb_height : h;
-            for (unsigned int y = 0; y < copy_h; y++) {
+            if (!fb_addr || !buf || fb_bpp != 32 || w == 0 || h == 0) return 0;
+            unsigned int dst_w = fb_width;
+            unsigned int dst_h = (h * fb_width) / w;
+            if (dst_h > fb_height) {
+                dst_h = fb_height;
+                dst_w = (w * fb_height) / h;
+            }
+            unsigned int ox = (fb_width - dst_w) / 2;
+            unsigned int oy = (fb_height - dst_h) / 2;
+            for (unsigned int y = 0; y < dst_h; y++) {
                 uint32_t *dst = (uint32_t *)(fb_addr + (oy + y) * fb_pitch) + ox;
-                const uint32_t *src = buf + y * w;
-                for (unsigned int x = 0; x < copy_w; x++) {
-                    dst[x] = src[x];
+                const uint32_t *src = buf + ((y * h) / dst_h) * w;
+                for (unsigned int x = 0; x < dst_w; x++) {
+                    dst[x] = src[(x * w) / dst_w];
                 }
             }
             return 1;
@@ -206,6 +212,17 @@ unsigned int linux_syscall_dispatch(
         case 20:
             return (unsigned int)kbd_raw_pop();
 
+        case 21: {
+            typedef struct {
+                const char *path;
+                void *buf;
+                unsigned int len;
+                unsigned int offset;
+            } k_pread_t;
+            k_pread_t *req = (k_pread_t *)ebx;
+            if (!req) return (unsigned int)-1;
+            return (unsigned int)sys_fs_read_at(req->path, (char *)req->buf, req->len, req->offset);
+        }
 
 
 

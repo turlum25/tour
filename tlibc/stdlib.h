@@ -25,14 +25,16 @@ typedef struct _tlibc_blk {
     struct _tlibc_blk *next;
 } _tlibc_blk_t;
 
-static _tlibc_blk_t *_tlibc_heap = NULL;
-static uintptr_t _tlibc_brk = 0x00500000;
-static uintptr_t _tlibc_end = 0x00780000;
+#define _TLIBC_HEAP_PTR ((_tlibc_blk_t **)0x00FFF000u)
+#define _TLIBC_BRK_PTR  ((uintptr_t *)0x00FFF004u)
+#define _TLIBC_END_ADDR 0x04000000u
+
 
 static inline void *malloc(size_t size) {
     if (size == 0) return NULL;
+    if (*_TLIBC_BRK_PTR == 0) *_TLIBC_BRK_PTR = 0x01000000u;
     size = (size + 7u) & ~7u;
-    _tlibc_blk_t *cur = _tlibc_heap;
+    _tlibc_blk_t *cur = (*_TLIBC_HEAP_PTR);
     _tlibc_blk_t *last = NULL;
     while (cur) {
         if (cur->free && cur->size >= size) {
@@ -51,14 +53,14 @@ static inline void *malloc(size_t size) {
         cur = cur->next;
     }
     size_t total = sizeof(_tlibc_blk_t) + size;
-    if (_tlibc_brk + total > _tlibc_end) return NULL;
-    _tlibc_blk_t *blk = (_tlibc_blk_t *)_tlibc_brk;
-    _tlibc_brk += total;
+    if ((*_TLIBC_BRK_PTR) + total > _TLIBC_END_ADDR) return NULL;
+    _tlibc_blk_t *blk = (_tlibc_blk_t *)(*_TLIBC_BRK_PTR);
+    (*_TLIBC_BRK_PTR) += total;
     blk->size = size;
     blk->free = 0;
     blk->next = NULL;
     if (last) last->next = blk;
-    else _tlibc_heap = blk;
+    else (*_TLIBC_HEAP_PTR) = blk;
     return (void *)(blk + 1);
 }
 
@@ -66,7 +68,7 @@ static inline void free(void *ptr) {
     if (!ptr) return;
     _tlibc_blk_t *blk = (_tlibc_blk_t *)ptr - 1;
     blk->free = 1;
-    _tlibc_blk_t *cur = _tlibc_heap;
+    _tlibc_blk_t *cur = (*_TLIBC_HEAP_PTR);
     while (cur && cur->next) {
         if (cur->free && cur->next->free &&
             (uint8_t *)cur + sizeof(_tlibc_blk_t) + cur->size == (uint8_t *)cur->next) {
@@ -77,6 +79,7 @@ static inline void free(void *ptr) {
         }
     }
 }
+
 
 static inline void *calloc(size_t nmemb, size_t size) {
     size_t total = nmemb * size;
@@ -99,7 +102,7 @@ static inline void *realloc(void *ptr, size_t size) {
 }
 
 static inline void exit(int status) {
-    asm volatile ("mov $5, %%eax; int $0x80" : : "b"(status) : "memory");
+    __asm__ volatile ("mov $5, %%eax; int $0x80" : : "b"(status) : "memory");
     while (1);
 }
 
@@ -130,6 +133,7 @@ static inline ldiv_t ldiv(long num, long denom) {
 }
 
 static inline long strtol(const char *nptr, char **endptr, int base) {
+    if (!nptr) { if (endptr) *endptr = (char *)0; return 0; }
     const char *s = nptr;
     long acc = 0;
     int neg = 0;
@@ -286,4 +290,31 @@ static inline int rand(void) {
 static const char *_tlibc_progname = "prog";
 static inline void setprogname(const char *p) { if (p) _tlibc_progname = p; }
 static inline const char *getprogname(void) { return _tlibc_progname; }
+
+static inline int system(const char *command) {
+    (void)command;
+    return -1;
+}
+
+static inline double atof(const char *nptr) {
+    if (!nptr) return 0.0;
+    const char *s = nptr;
+    double sign = 1.0, val = 0.0, power = 1.0;
+    while (*s == 32 || *s == 9 || *s == 10 || *s == 13) s++;
+    if (*s == 45) { sign = -1.0; s++; }
+    else if (*s == 43) { s++; }
+    while (*s >= 48 && *s <= 57) {
+        val = val * 10.0 + (*s - 48);
+        s++;
+    }
+    if (*s == 46) {
+        s++;
+        while (*s >= 48 && *s <= 57) {
+            val = val * 10.0 + (*s - 48);
+            power *= 10.0;
+            s++;
+        }
+    }
+    return sign * val / power;
+}
 #endif

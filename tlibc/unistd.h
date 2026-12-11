@@ -86,6 +86,15 @@ static __attribute__((noinline)) int execvp(const char *file, char *const argv[]
     if (_tlibc_fork_active) { _tlibc_fork_active = 0; longjmp(_tlibc_fork_buf, 1); }
     return 0;
 }
+static inline int access(const char *pathname, int mode) {
+    (void)mode;
+    if (!pathname || !pathname[0]) return -1;
+    struct { unsigned int size; int is_dir; } st;
+    int ret = -1;
+    __asm__ volatile ("mov $14, %%eax; int $0x80" : "=a"(ret) : "b"(pathname), "c"(&st) : "memory");
+    return (ret == 0) ? 0 : -1;
+}
+
 static char _tlibc_cwd[256] = "/nvme";
 static inline int chdir(const char *path) {
     if (!path || !path[0]) return -1;

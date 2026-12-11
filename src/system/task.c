@@ -9,6 +9,7 @@
 
 
 static task_t tasks[MAX_TASKS];
+static uint8_t task_kstacks[MAX_TASKS][4096] __attribute__((aligned(4096)));
 static int current_task = 0;
 static int next_pid = 1;
 static int multitasking_enabled = 0;
@@ -128,13 +129,8 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
         return -1;
     }
 
-	uint8_t *kstack = (uint8_t *)pmm_alloc_page();
-	if (!kstack) {
-    	print_text("[spawn] FAIL: pmm_alloc_page kstack returned 0\n");
-    	paging_free_user_directory(target_cr3);
-    	asm volatile("sti");
-    	return -1;
-	}
+	uint8_t *kstack = &task_kstacks[slot][0];
+	for (unsigned int i = 0; i < 4096; i++) kstack[i] = 0;
 	uint32_t kstack_top = ((uint32_t)kstack + 4096u) & ~0xFu;
 
     unsigned int entry = 0;
@@ -142,7 +138,6 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
 
     if (!ok) {
         print_text("[spawn] FAIL: elf32_load_dir returned 0\n");
-        kfree(kstack);
         paging_free_user_directory(target_cr3);
         asm volatile("sti");
         return -1;
@@ -151,7 +146,6 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
     for (uint32_t sp_page = 0xBFFEC000u; sp_page < 0xBFFF0000u; sp_page += 0x1000u) {
         if (!paging_map_user_page(target_cr3, sp_page)) {
             print_text("[spawn] FAIL: stack map failed at "); print_hex(sp_page); print_text("\n");
-            kfree(kstack);
             paging_free_user_directory(target_cr3);
             asm volatile("sti");
             return -1;
