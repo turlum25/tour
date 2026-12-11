@@ -28,10 +28,15 @@ Re: Everything other than main.c is practically not spaghetti code.
 - Image loading
 - NVMe R/W
 - SATA R/W
+- DOOM
+- yum
+- brag about doom
+- stuff
+- loren ipsum blah blah
 
 # Minimum specs to run TOUR
 
-- 8MB, but I suggest 16MB for stability.
+- 8MB, but I suggest 16MB for stability, suggested 64-128MB to run DOOM.
 - Intel i486 (always locked here. who uses a 386)
 
 # Building TOUR
@@ -132,7 +137,7 @@ Never. I decided to go to grub
 
 - Does it run Doom yet?
 
-Almost, you can say that
+Yes it does, after only 4 months of development! It just doesn't have audio and game-saving tho
 
 - Why can't it run on lower hardware specs?
 
