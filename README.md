@@ -129,6 +129,12 @@ It's in /sata and /nvme. If /sata is not mounted, it's empty, same goes to NVMe.
 
 Oh yes it can! TOUR runs really well in my laptop (Xiaomi Notebook Air 13.3 2016). If it can run on that, then it can run on *your* computer too!
 
+# Self host DOOM?
+
+Yeah! DOOM can be compiled locally in TOUR itself and ran from it. FULLY self hosting.
+
+It runs just as smooth as it did in 1993 with a beautiful 35 FPS
+
 # Common questions
 
 - Wen eta better TOUR bootloadr?
