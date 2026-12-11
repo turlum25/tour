@@ -18,7 +18,7 @@
 #include "../kernel.h"
 
 char sysname[65] = "tour"; // TOUR
-char vernum[65] = "0.07"; // eg 0.06b2
+char vernum[65] = "0.08"; // eg 0.06b2
 char branch[65] = "branch:main"; // What branch this is in.
 char build[65] = "release:rewrite";
 
