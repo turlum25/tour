@@ -193,7 +193,7 @@ unsigned int paging_get_kernel_directory(void)
 
 void *paging_map_user_page(unsigned int dir_phys, unsigned int vaddr)
 {
-    if (!dir_phys || (vaddr < 0x00400000u && vaddr != 0x003FF000u)) {
+    if (!dir_phys || (vaddr < 0x00380000u)) {
         return (void *)0;
     }
 
@@ -272,7 +272,7 @@ void paging_free_user_directory(unsigned int dir_phys)
 int paging_handle_page_fault(unsigned int fault_addr, unsigned int error_code)
 {
     if ((error_code & 0x1u) != 0u) return 0;
-    if (fault_addr < 0x00400000u && fault_addr != 0x003FF000u) return 0;
+    if (fault_addr < 0x00380000u) return 0;
 
     unsigned int cr3;
     asm volatile("mov %%cr3, %0" : "=r"(cr3));
