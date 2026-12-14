@@ -124,6 +124,21 @@ bcol                 - Change color of console background
 pxl                  - Mess around with framebuffer
 ```
 
+Internet-based commands:
+(Thank you DYTRootRed for making these *amazing* commands, hope your pillow's cold everyday)
+```
+netinfo / ifconfig                      - Show network status
+nettest                                 - UDP loopback
+dhcp                                    - Restart DHCP
+ping                                    - (ping HOST) IMCP echo
+
+nslookup                                - (nslookup HOST) DNS
+nslookup6                               - Same thing but IPv6
+httpget                                 - (httpget http(s)://HOST/PATH) HTTP or HTTPS
+httppost                                - (httppost URL TEXT) HTTP/S POST
+
+```
+
 # How to use TinyCC in TOUR?
 
 First off, run option 5 in TOUR to make and format your disk to ext4
