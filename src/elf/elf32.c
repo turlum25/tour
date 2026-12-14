@@ -71,7 +71,7 @@ static const elf32_ehdr_t* elf32_validate(const unsigned char* image, unsigned i
         print_text("ELF err: e_machine="); print_uint(eh->e_machine); print_text("\n");
         return 0;
     }
-    if (eh->e_phnum == 0) {
+    if (eh->e_phentsize != sizeof(elf32_phdr_t) || eh->e_phnum == 0) {
         print_text("ELF err: phnum=0\n");
         return 0;
     }
@@ -93,6 +93,11 @@ int elf32_load_dir(unsigned int target_cr3, const unsigned char* image, unsigned
     const elf32_ehdr_t* eh = elf32_validate(image, image_size);
     if (!eh) return 0;
 
+    if (eh->e_type != ET_EXEC || eh->e_entry < TOUR_USER_BASE || eh->e_entry >= 0xBFFEC000u) {
+        print_text("ELF: rebuild executable for TOUR address 0x10000000\n");
+        return 0;
+    }
+    int executable_entry = 0;
     for (unsigned short i = 0; i < eh->e_phnum; i++) {
         const elf32_phdr_t* ph = (const elf32_phdr_t*)(image + eh->e_phoff + (unsigned int)i * eh->e_phentsize);
 
@@ -117,6 +122,10 @@ int elf32_load_dir(unsigned int target_cr3, const unsigned char* image, unsigned
             return 0;
         }
 
+        if (ph->p_vaddr < TOUR_USER_BASE || ph->p_vaddr >= 0xBFFEC000u ||
+            ph->p_memsz > 0xBFFEC000u - ph->p_vaddr) return 0;
+        if ((ph->p_flags & 1u) && eh->e_entry >= ph->p_vaddr &&
+            eh->e_entry - ph->p_vaddr < ph->p_filesz) executable_entry = 1;
         unsigned int start_page = ph->p_vaddr & ~0xFFFu;
         unsigned int end_page   = (ph->p_vaddr + ph->p_memsz + 0xFFFu) & ~0xFFFu;
         for (unsigned int page = start_page; page < end_page; page += 0x1000u) {
@@ -139,10 +148,12 @@ int elf32_load_dir(unsigned int target_cr3, const unsigned char* image, unsigned
                 cached_vpage = vpage;
                 cached_phys = (unsigned char*)paging_map_user_page(target_cr3, vpage);
             }
+            if (!cached_phys) return 0;
             cached_phys[vaddr & 0xFFFu] = src[b];
         }
     }
 
+    if (!executable_entry || !paging_user_mapped(target_cr3, eh->e_entry)) return 0;
     *out_entry = eh->e_entry;
     if (ELF_DEBUG == 1) {
         unsigned char *check = (unsigned char *)paging_map_user_page(target_cr3, eh->e_entry & ~0xFFFu);

@@ -110,7 +110,9 @@ tss_entry:
 	dd 0
 	dd 0x8F000	; esp0: Kernel stack used when Ring-3 triggers int 0x80
 	dd 0x10		; ss0:  Kernel Data segment
-	times 23 dd 0
+	times 22 dd 0
+	dw 0
+	dw 104 ; I/O bitmap outside TSS limit: ring 3 cannot access device ports
 
 
 section .multiboot

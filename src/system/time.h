@@ -2,6 +2,10 @@
 #define TIME_H
 
 #include "../kernel.h"
+#include "../net/network.h"
+#include "../drivers/usb.h"
+#include "../drivers/sleep/sleep.h"
+#include "task.h"
 
 extern uint32_t CurrentTime;
 extern uint8_t CurrentHour;
@@ -102,6 +106,11 @@ void sleep(uint32_t seconds) {
     uint32_t start_tick = CurrentTime;
 
     while ((CurrentTime - start_tick) < seconds) {
+        if(task_current_pid()==0) {
+            network_poll();
+            usb_poll();
+            msleep(1);
+        }
         checkCMOSTime();
     }
 }

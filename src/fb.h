@@ -99,6 +99,19 @@ static void draw_glyph(unsigned int col, unsigned int row, char c, unsigned int 
     unsigned int base_x = col * GLYPH_W;
     unsigned int base_y = row * GLYPH_H;
 
+    if (fb_addr && fb_bpp == 32 && base_x + GLYPH_W <= fb_width &&
+        base_y + GLYPH_H <= fb_height) {
+        for (unsigned int gy = 0; gy < GLYPH_H; gy++) {
+            volatile uint32_t *pixels = (volatile uint32_t *)(fb_addr +
+                (base_y + gy) * fb_pitch + base_x * 4u);
+            unsigned int bits = glyph[gy];
+            for (unsigned int gx = 0; gx < GLYPH_W; gx++) {
+                pixels[gx] = (bits & (1u << gx)) ? fg : bg;
+            }
+        }
+        return;
+    }
+
     for (unsigned int gy = 0; gy < GLYPH_H; gy++) {
         unsigned char bits = glyph[gy];
         for (unsigned int gx = 0; gx < GLYPH_W; gx++) {
@@ -154,9 +167,12 @@ static void scroll_screen(void)
     unsigned char* src = fb_addr + row_bytes;
     unsigned int bytes_to_move = row_bytes * (rows - 1);
 
-    for (unsigned int i = 0; i < bytes_to_move; i++) {
-        dst[i] = src[i];
-    }
+    unsigned int words = bytes_to_move / 4u;
+    unsigned int tail = bytes_to_move % 4u;
+    asm volatile("cld; rep movsl"
+        : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
+    asm volatile("rep movsb"
+        : "+D"(dst), "+S"(src), "+c"(tail) : : "memory");
 
     for (unsigned int c = 0; c < cols; c++) {
         draw_cell_blank(c, rows - 1, current_bg);

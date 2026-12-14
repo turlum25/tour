@@ -5,6 +5,11 @@
 #include "../fb.h"
 #include "../drivers/sleep/sleep.h"
 #include "../system/task.h"
+#include "../mm/paging.h"
+#include "../net/network.h"
+#ifdef TOUR_SOCKET_PREVIEW
+extern int tour_user_net_dispatch(unsigned int addr);
+#endif
 
 extern unsigned char kbd_raw_pop(void);
 extern void sleep(unsigned int seconds);
@@ -102,53 +107,52 @@ unsigned int linux_syscall_dispatch(
     unsigned int ebx,
     unsigned int ecx,
     unsigned int edx
-) {	asm volatile("sti");
+ ) {
+    asm volatile("sti");
+    // Single CPU: user tasks cannot run while kernel code is active, so validated
+    // user pages remain stable for the whole call. No arbitrary kernel pointers.
+    if (task_current_pid() <= 0) return (unsigned int)-1;
+    switch(num) {
+        case 1: if(!paging_user_string(ebx,4096))return -14; break;
+        case 2:
+            if(ecx<2 || ecx>4096 || !paging_user_range(ebx,ecx,1))return -14;
+            input("",(char*)ebx,(char*)ebx+ecx);return 0;
+        case 3: case 6: case 7: case 8: case 17: return -1;
+        case 4: case 16: {
+            unsigned long long remaining=num==4?(unsigned long long)ebx*1000u:ebx;
+            while(remaining) { unsigned int n=remaining>10?10:(unsigned int)remaining;
+                network_poll();msleep(n);remaining-=n; }
+            return 0;
+        }
+        case 9: case 10:
+            if(edx>1048576u || !paging_user_string(ebx,240) || !paging_user_range(ecx,edx,num==9))return -14;break;
+        case 11: case 12: if(!paging_user_string(ebx,240))return -14;break;
+        case 13: if(!paging_user_string(ebx,240)||!paging_user_range(edx,260,1))return -14;break;
+        case 14: if(!paging_user_string(ebx,240)||!paging_user_range(ecx,8,1))return -14;break;
+        case 19:
+            if(!ecx||!edx||ecx>4096||edx>4096||!paging_user_range(ebx,ecx*edx*4,0))return -14;break;
+        case 21: {
+            if(!paging_user_range(ebx,16,0))return -14;
+            const unsigned int *a=(const unsigned int*)ebx;
+            if(a[2]>1048576u||!paging_user_string(a[0],240)||!paging_user_range(a[1],a[2],1))return -14;break;
+        }
+        case 22: task_yield();return 0;
+#ifdef TOUR_SOCKET_PREVIEW
+        case 23: return (unsigned int)tour_user_net_dispatch(ebx);
+#endif
+        default: break;
+    }
     switch (num) {
         case 1:
             print((const char *)ebx);
             break;
 
-        case 2:
-            inputasm((char *)ebx);
-            break;
-
-        case 3:
-            run((const char *)ebx);
-            break;
-        case 4:
-            sleep(ebx);
-            break;
         case 5:
             task_exit((int)ebx);
             break;
 
 
-        case 6: {
-            int ok = (current_drive == 0) ? nvmesee(ebx) : strsee(ebx);
-            if (!ok) return 0;
-            char *dst = (char *)ecx;
-            if (dst) {
-                unsigned int i = 0;
-                while (i < 1023 && SeeData[i] != '\0') {
-                    dst[i] = SeeData[i];
-                    i++;
-                }
-                dst[i] = '\0';
-            }
-            return 1;
-        }
-
-        case 7:
-            if (current_drive == 0) {
-                return (unsigned int)nvmewrite(ebx, (const char *)ecx);
-            } else {
-                return (unsigned int)strwrite(ebx, (const char *)ecx);
-            }
-
-        case 8:
-            current_drive = (ebx == 1) ? 1 : 0;
-            return current_drive;
-                case 9:
+        case 9:
             return (unsigned int)sys_fs_read((const char *)ebx, (char *)ecx, edx);
 
         case 10:
@@ -176,13 +180,6 @@ unsigned int linux_syscall_dispatch(
 
         case 15:
             return sys_rtc_unix_time();
-
-        case 16:
-            msleep(ebx);
-            return 0;
-        case 17:
-            timer_init(ebx);
-            return 0;
 
         case 18:
             return (unsigned int)get_ticks();

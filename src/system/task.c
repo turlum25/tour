@@ -9,7 +9,12 @@
 
 
 static task_t tasks[MAX_TASKS];
-static uint8_t task_kstacks[MAX_TASKS][4096] __attribute__((aligned(4096)));
+static void *task_kstacks[MAX_TASKS];
+static int network_slot = -1;
+extern void network_poll(void);
+#ifdef TOUR_SOCKET_PREVIEW
+extern void tour_user_net_cleanup(int pid);
+#endif
 static int current_task = 0;
 static int next_pid = 1;
 static int multitasking_enabled = 0;
@@ -81,6 +86,14 @@ void task_init(void)
 void task_schedule(void)
 {
     if (!multitasking_enabled) return;
+    // Only free a dead task stack after switching away from it.
+    for (int i = 1; i < MAX_TASKS; ++i) {
+        if (i != current_task && tasks[i].state == TASK_ZOMBIE) {
+            if (task_kstacks[i]) kfree(task_kstacks[i]);
+            task_kstacks[i] = 0;
+            tasks[i].state = TASK_UNUSED;
+        }
+    }
 
     int prev = current_task;
     int next = -1;
@@ -106,6 +119,7 @@ void task_schedule(void)
 
 int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring, int wait)
 {
+    if (ring != 3) return -1;
     asm volatile("cli");
 
     int slot = -1;
@@ -129,9 +143,10 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
         return -1;
     }
 
-	uint8_t *kstack = &task_kstacks[slot][0];
-	for (unsigned int i = 0; i < 4096; i++) kstack[i] = 0;
-	uint32_t kstack_top = ((uint32_t)kstack + 4096u) & ~0xFu;
+    uint8_t *kstack = kmalloc(KSTACK_SIZE + 16u);
+    if (!kstack) { paging_free_user_directory(target_cr3); asm volatile("sti"); return -1; }
+    task_kstacks[slot] = kstack;
+    uint32_t kstack_top = ((uint32_t)kstack + KSTACK_SIZE + 16u) & ~0xFu;
 
     unsigned int entry = 0;
     int ok = elf32_load_dir(target_cr3, image, image_size, &entry);
@@ -139,6 +154,7 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
     if (!ok) {
         print_text("[spawn] FAIL: elf32_load_dir returned 0\n");
         paging_free_user_directory(target_cr3);
+        kfree(task_kstacks[slot]); task_kstacks[slot] = 0;
         asm volatile("sti");
         return -1;
     }
@@ -147,6 +163,7 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
         if (!paging_map_user_page(target_cr3, sp_page)) {
             print_text("[spawn] FAIL: stack map failed at "); print_hex(sp_page); print_text("\n");
             paging_free_user_directory(target_cr3);
+            kfree(task_kstacks[slot]); task_kstacks[slot] = 0;
             asm volatile("sti");
             return -1;
         }
@@ -196,6 +213,12 @@ void task_exit(int code)
     asm volatile("cli");
 
     int me = current_task;
+    if (!me || me == network_slot) { asm volatile("sti"); return; }
+#ifdef TOUR_SOCKET_PREVIEW
+    asm volatile("sti");
+    tour_user_net_cleanup(tasks[me].pid);
+    asm volatile("cli");
+#endif
     int my_pid = tasks[me].pid;
     int parent_pid = tasks[me].ppid;
     uint32_t my_cr3 = tasks[me].cr3;
@@ -205,6 +228,7 @@ void task_exit(int code)
             tasks[i].pid == parent_pid &&
             tasks[i].waiting_for_pid == my_pid) {
             tasks[i].waiting_for_pid = -1;
+            tasks[i].last_child_exit = code;
             tasks[i].state = TASK_READY;
         }
     }
@@ -214,11 +238,62 @@ void task_exit(int code)
 
     tasks[me].exit_code = code;
     tasks[me].cr3 = 0;
-    tasks[me].state = TASK_UNUSED;
+    tasks[me].state = TASK_ZOMBIE;
 
     task_schedule();
 
     while (1) {
         asm volatile("sti; hlt");
     }
+}
+
+/* Kernel work is cooperative, user-mode tasks are preemptible. The networking
+ * service is scheduled while a user app runs, never from an IRQ callback. */
+static void network_service_entry(void)
+{
+    for (;;) {
+        asm volatile("sti" ::: "memory");
+        network_poll();
+        asm volatile("cli" ::: "memory");
+        task_schedule();
+    }
+}
+void task_start_network_service(void)
+{
+    if (network_slot >= 0) return;
+    for (int i = 1; i < MAX_TASKS; i++) {
+        if (tasks[i].state != TASK_UNUSED) continue;
+        void *stack = kmalloc(KSTACK_SIZE + 16u);
+        if (!stack) return;
+        task_kstacks[i] = stack;
+        uint32_t top = ((uint32_t)stack + KSTACK_SIZE + 16u) & ~0xFu;
+        uint32_t *sp = (uint32_t *)top;
+        *(--sp) = (uint32_t)network_service_entry;
+        *(--sp) = 0; *(--sp) = 0; *(--sp) = 0; *(--sp) = 0;
+        tasks[i].pid = next_pid++;
+        tasks[i].ring = 0;
+        tasks[i].state = TASK_READY;
+        tasks[i].cr3 = paging_get_kernel_directory();
+        tasks[i].esp = (uint32_t)sp;
+        tasks[i].kstack_top = top;
+        network_slot = i;
+        return;
+    }
+}
+void task_yield(void)
+{
+    unsigned int f;
+    asm volatile("pushfl; popl %0; cli" : "=r"(f) :: "memory");
+    task_schedule();
+    if (f & 0x200u) asm volatile("sti" ::: "memory");
+}
+
+#include "../tests/user_test_images.h"
+void tour_user_network_test(void)
+{
+    print_text("Starting ring 3 protection probe (one user fault expected)\n");
+    if(task_spawn_elf(user_fault_test_image,sizeof(user_fault_test_image),3,1)<0) {print_text("Protection probe failed to start\n");return;}
+    if(tasks[current_task].last_child_exit!=142) {print_text("Protection probe FAIL: expected page fault 14\n");return;}
+    print_text("Supervisor memory isolation PASS. Starting socket test.\n");
+    if(task_spawn_elf(user_net_test_image,sizeof(user_net_test_image),3,1)<0)print_text("Socket test failed to start\n");
 }
