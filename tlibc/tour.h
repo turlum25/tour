@@ -3,9 +3,9 @@
 
 #include <stdint.h>
 
-#define PRINT    0x001410c9
-#define INPUTASM 0x00144f74
-#define SLEEP    0x001019ea
+#define PRINT    0x00141ab1
+#define INPUTASM 0x00145995
+#define SLEEP    0x00101a22
 
 #define STR2(x) #x
 #define STR(x) STR2(x)
