@@ -163,11 +163,11 @@ void *paging_map_user_page(unsigned int dir_phys, unsigned int vaddr)
 {
     if (!dir_phys || dir_phys == paging_get_kernel_directory() ||
         vaddr < TOUR_USER_BASE || vaddr >= TOUR_USER_END) {
-    if (!dir_phys || (vaddr < 0x00380000u)) {
         return (void *)0;
     }
 
     unsigned int *dir = (unsigned int *)dir_phys;
+
     unsigned int dir_idx = vaddr >> 22;
     unsigned int tbl_idx = (vaddr >> 12) & 0x3FFu;
     unsigned int uflags = PAGE_PRESENT | PAGE_RW | USERSPACE;
