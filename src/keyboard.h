@@ -3,7 +3,16 @@
 
 #include "kernel.h"
 #include "fb.h"
+#include "drivers/ps2.h"
+
 void newline_32();
+
+#ifndef KEY_ARROW_LEFT
+#define KEY_ARROW_LEFT  0x03
+#endif
+#ifndef KEY_ARROW_RIGHT
+#define KEY_ARROW_RIGHT 0x04
+#endif
 
 static const char scancode_table[64] = {
     0, 0, '1', '2', '3', '4', '5', '6',
@@ -26,7 +35,6 @@ static const char shift_scancode_table[64] = {
     'B', 'N', 'M', '<', '>', '?', 0, '*',
     0, ' ', 0, 0, 0, 0, 0, 0
 };
-
 
 static inline void *keyboard_erase_cursor(char *start, uint32_t origin)
 {
@@ -85,7 +93,6 @@ static inline void *keyboard_redraw(
     uint32_t new_end = pos;
     uint32_t old_end = origin + old_length + newlines + 1;
 
-    /* Clear only the leftover characters */
     for (uint32_t i = new_end; i < old_end && i < total_cells; i++) {
         if (fb_addr) {
             draw_cell_blank(i % cols, i / cols, current_bg);
@@ -121,13 +128,10 @@ static inline void *keyboard_redraw(
 
     return NULL;
 }
-static inline void *read_keyboard_input_32(char *start, char *end) {
+
+static inline void *read_keyboard_input_32(char *start, char *end)
+{
     char *current = start;
-    int extended = 0;
-
-    static int shift_pressed = 0;
-    static int caps_locked = 0;
-
     extern uint32_t cursor_pos;
 
     if (start == NULL || end == NULL || end <= start)
@@ -139,56 +143,35 @@ static inline void *read_keyboard_input_32(char *start, char *end) {
     *start = '\0';
 
     for (;;) {
-        if ((inb(0x64) & 1u) == 0)
-            continue;
-
-        uint8_t scancode = inb(0x60);
-
-        if (scancode == 0xE0) {
-            extended = 1;
+        char ch = key_buffer_pop();
+        if (ch == 0) {
+            asm volatile("hlt");
             continue;
         }
 
-        if (extended) {
-            extended = 0;
-
-            if (scancode == 0x4B && current > start) {
+        if (ch == KEY_ARROW_LEFT) {
+            if (current > start) {
                 current--;
                 keyboard_redraw(start, current, origin, old_length);
             }
-            else if (scancode == 0x4D && *current) {
+            continue;
+        }
+
+        if (ch == KEY_ARROW_RIGHT) {
+            if (*current) {
                 current++;
                 keyboard_redraw(start, current, origin, old_length);
             }
-
             continue;
         }
 
-        if (scancode == 0x2A || scancode == 0x36) {
-            shift_pressed = 1;
-            continue;
-        }
-
-        if (scancode == 0xAA || scancode == 0xB6) {
-            shift_pressed = 0;
-            continue;
-        }
-
-        if (scancode == 0x3A) {
-            caps_locked = !caps_locked;
-            continue;
-        }
-
-        if (scancode & 0x80u)
-            continue;
-
-        if (scancode == 0x1C) {
+        if (ch == '\n' || ch == '\r') {
             *current = '\0';
             newline_32();
             return start;
         }
 
-        if (scancode == 0x0E) {
+        if (ch == '\b' || ch == 127) {
             if (current > start) {
                 current--;
 
@@ -204,44 +187,30 @@ static inline void *read_keyboard_input_32(char *start, char *end) {
                 while (start[old_length])
                     old_length++;
             }
-
             continue;
         }
 
-        if (scancode < 64 && current < end - 1) {
-            char ch = scancode_table[scancode];
-            int is_alpha = (ch >= 'a' && ch <= 'z');
+        if ((unsigned char)ch >= 32 && (unsigned char)ch <= 126 && current < end - 1) {
+            uint32_t length = 0;
+            char *p;
 
-            int use_shift_table =
-                is_alpha ? (shift_pressed ^ caps_locked) : shift_pressed;
+            while (start[length])
+                length++;
 
-            char final_ch = use_shift_table
-                ? shift_scancode_table[scancode]
-                : scancode_table[scancode];
+            if (length >= (uint32_t)(end - start) - 1)
+                continue;
 
-            if (final_ch != '\0') {
-                uint32_t length = 0;
-                char *p;
+            for (p = start + length + 1; p > current; p--)
+                *p = *(p - 1);
 
-                while (start[length])
-                    length++;
+            *current = ch;
+            current++;
 
-                if (length >= (uint32_t)(end - start) - 1)
-                    continue;
-
-                for (p = start + length + 1; p > current; p--)
-                    *p = *(p - 1);
-
-                *current = final_ch;
-                current++;
-
-                keyboard_redraw(start, current, origin, old_length);
-                old_length = length + 1;
-            }
+            keyboard_redraw(start, current, origin, old_length);
+            old_length = length + 1;
         }
     }
 }
-
 
 static inline void *read_keyboard_input_multi(char *start, char *end)
 {
@@ -256,63 +225,34 @@ static inline void *read_keyboard_input_multi(char *start, char *end)
     if (current == end)
         return NULL;
 
-    int extended = 0;
-
-    static int shift_pressed = 0;
-    static int caps_locked = 0;
-
     uint32_t origin = fb_addr ? cursor_index : vga_text_offset;
     uint32_t old_length = (uint32_t)(current - start);
     uint32_t capacity = (uint32_t)(end - start);
 
     for (;;) {
-        if ((inb(0x64) & 1u) == 0)
-            continue;
-
-        uint8_t scancode = inb(0x60);
-
-        if (scancode == 0xE0) {
-            extended = 1;
+        char ch = key_buffer_pop();
+        if (ch == 0) {
+            asm volatile("hlt");
             continue;
         }
 
-        if (extended) {
-            extended = 0;
-
-            if (scancode == 0x4B && current > start) {
+        if (ch == KEY_ARROW_LEFT) {
+            if (current > start) {
                 current--;
-
                 keyboard_redraw(start, current, origin, old_length);
             }
-            else if (scancode == 0x4D && current < start + old_length) {
+            continue;
+        }
+
+        if (ch == KEY_ARROW_RIGHT) {
+            if (current < start + old_length) {
                 current++;
-
                 keyboard_redraw(start, current, origin, old_length);
             }
-
             continue;
         }
 
-        if (scancode == 0x2A || scancode == 0x36) {
-            shift_pressed = 1;
-            continue;
-        }
-
-        if (scancode == 0xAA || scancode == 0xB6) {
-            shift_pressed = 0;
-            continue;
-        }
-
-        if (scancode == 0x3A) {
-            caps_locked = !caps_locked;
-            continue;
-        }
-
-        if (scancode & 0x80u)
-            continue;
-
-        /* Enter */
-        if (scancode == 0x1C) {
+        if (ch == '\n' || ch == '\r') {
             char *line = current;
 
             while (line > start && *(line - 1) != '\n')
@@ -347,8 +287,7 @@ static inline void *read_keyboard_input_multi(char *start, char *end)
             continue;
         }
 
-        /* Backspace */
-        if (scancode == 0x0E) {
+        if (ch == '\b' || ch == 127) {
             if (current > start) {
                 current--;
 
@@ -366,39 +305,23 @@ static inline void *read_keyboard_input_multi(char *start, char *end)
             continue;
         }
 
-        /* Normal characters */
-        if (scancode < 64 && old_length < capacity - 1) {
-            char ch = scancode_table[scancode];
-
-            int is_alpha = (ch >= 'a' && ch <= 'z');
-
-            int use_shift_table =
-                is_alpha
-                    ? (shift_pressed ^ caps_locked)
-                    : shift_pressed;
-
-            char final_ch = use_shift_table
-                ? shift_scancode_table[scancode]
-                : scancode_table[scancode];
-
-            if (final_ch != '\0') {
-                for (char *p = start + old_length + 1;
-                     p > current;
-                     p--) {
-                    *p = *(p - 1);
-                }
-
-                *current++ = final_ch;
-                old_length++;
-
-                keyboard_redraw(start, current, origin, old_length - 1);
+        if ((unsigned char)ch >= 32 && (unsigned char)ch <= 126 && old_length < capacity - 1) {
+            for (char *p = start + old_length + 1;
+                 p > current;
+                 p--) {
+                *p = *(p - 1);
             }
+
+            *current++ = ch;
+            old_length++;
+
+            keyboard_redraw(start, current, origin, old_length - 1);
         }
     }
 }
 
-
-static inline void *input(const char *prompt, char *buffer, char *buffer_end) {
+static inline void *input(const char *prompt, char *buffer, char *buffer_end)
+{
     while (*prompt != '\0') {
         put_char(*prompt++, VGA_COLOR_WHITE);
     }
