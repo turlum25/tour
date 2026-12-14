@@ -1194,9 +1194,6 @@ int initproc() {
     task_init();
     asm volatile ("sti");
     pci_scan();
-    usb_init(); // USB HID, PS/2 still works.
-    network_init(); // The internet is now TOUR's problem.
-    task_start_network_service();
     DetectCPU();
     checkprintram();
     // autopanic();
@@ -1249,6 +1246,13 @@ int initproc() {
     hostname();
     fileinit();
     pci();
+
+	/*Dear contributor:
+	  Please place your new drivers properly. Thank you.*/
+	
+	usb_init(); // USB HID, PS/2 still works.
+    network_init(); // The internet is now TOUR's problem.
+    task_start_network_service();
 
     printcol("\n[info] CPU Generation: ", VGA_COLOR_WHITE);
     printcol(CPUType, VGA_COLOR_GREEN);
