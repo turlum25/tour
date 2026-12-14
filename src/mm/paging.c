@@ -37,7 +37,7 @@ static void enable_paging(unsigned int page_directory_phys)
 
     unsigned int cr0;
     asm volatile("mov %%cr0, %0" : "=r"(cr0));
-    cr0 |= 0x80000000;
+    cr0 |= 0x80010000; /* paging + supervisor write protection */
     asm volatile("mov %0, %%cr0" :: "r"(cr0) : "memory");
 }
 
@@ -137,6 +137,8 @@ void paging_init(unsigned int extra_region_addr, unsigned int extra_region_size)
 
 int paging_map_region(unsigned int phys_addr, unsigned int size)
 {
+    if (size && (phys_addr + size - 1 < phys_addr ||
+        (phys_addr < TOUR_USER_END && phys_addr + size - 1 >= TOUR_USER_BASE))) return 0;
     return map_extra_region(phys_addr, size);
 }
 
@@ -145,43 +147,9 @@ unsigned int paging_create_user_directory(void)
     unsigned int *dir = (unsigned int *)pmm_alloc_page();
     if (!dir) return 0;
 
-    unsigned int *pt0 = (unsigned int *)pmm_alloc_page();
-    if (!pt0) {
-        pmm_free_page(dir);
-        return 0;
-    }
-
-    unsigned int *stack_frame = (unsigned int *)pmm_alloc_page();
-    if (!stack_frame) {
-        pmm_free_page(pt0);
-        pmm_free_page(dir);
-        return 0;
-    }
-
-    for (unsigned int i = 0; i < PAGE_SIZE / sizeof(unsigned int); i++) {
-        stack_frame[i] = 0;
-    }
-
-    for (unsigned int i = 0; i < ENTRIES_PER_TABLE; i++) {
-        dir[i] = page_directory[i];
-        pt0[i] = page_tables[0][i];
-    }
-
-    pt0[1023] = ((unsigned int)stack_frame) | PAGE_PRESENT | PAGE_RW | USERSPACE;
-    dir[0] = ((unsigned int)pt0) | PAGE_PRESENT | PAGE_RW | USERSPACE;
-
-    // THIS LOOP MUST BE HERE: clears 4MB..128MB so paging_map_user_page()
-    // allocates fresh private page tables & physical frames for 0x00400000+!
-    for (unsigned int i = 1; i < TABLES_NEEDED; i++) {
-        dir[i] = 0;
-    }
-
-	unsigned int *pt_arg = (unsigned int *)pmm_alloc_page();
-	if (pt_arg) {
-	    for (unsigned int i = 0; i < ENTRIES_PER_TABLE; i++) pt_arg[i] = 0;
-	    pt_arg[1023] = 0x003FF000u | PAGE_PRESENT | PAGE_RW | USERSPACE;
-	    dir[0xBFFFF000u >> 22] = ((unsigned int)pt_arg) | PAGE_PRESENT | PAGE_RW | USERSPACE;
-	}
+    // Never replace low physical heap, DMA or kernel stack mappings.
+    // User pages live in a distinct VA region; kernel PDEs stay supervisor-only.
+    for (unsigned int i = 0; i < ENTRIES_PER_TABLE; i++) dir[i] = page_directory[i];
 
     return (unsigned int)dir;
 }
@@ -193,7 +161,8 @@ unsigned int paging_get_kernel_directory(void)
 
 void *paging_map_user_page(unsigned int dir_phys, unsigned int vaddr)
 {
-    if (!dir_phys || (vaddr < 0x00400000u && vaddr != 0x003FF000u)) {
+    if (!dir_phys || dir_phys == paging_get_kernel_directory() ||
+        vaddr < TOUR_USER_BASE || vaddr >= TOUR_USER_END) {
         return (void *)0;
     }
 
@@ -271,8 +240,8 @@ void paging_free_user_directory(unsigned int dir_phys)
 
 int paging_handle_page_fault(unsigned int fault_addr, unsigned int error_code)
 {
-    if ((error_code & 0x1u) != 0u) return 0;
-    if (fault_addr < 0x00400000u && fault_addr != 0x003FF000u) return 0;
+    if ((error_code & 5u) != 4u) return 0; /* user-mode nonpresent only */
+    if (fault_addr < TOUR_USER_BASE || fault_addr >= TOUR_USER_END) return 0;
 
     unsigned int cr3;
     asm volatile("mov %%cr3, %0" : "=r"(cr3));
@@ -286,4 +255,40 @@ int paging_handle_page_fault(unsigned int fault_addr, unsigned int error_code)
     if (!mapped) return 0;
     asm volatile("invlpg (%0)" :: "r"(fault_addr) : "memory");
     return 1;
+}
+
+int paging_user_mapped(unsigned int dir_phys, unsigned int addr)
+{
+    if (!dir_phys || dir_phys == paging_get_kernel_directory() ||
+        addr < TOUR_USER_BASE || addr >= TOUR_USER_END) return 0;
+    unsigned int pde = ((unsigned int *)dir_phys)[addr >> 22];
+    if ((pde & 5u) != 5u) return 0;
+    unsigned int pte = ((unsigned int *)(pde & ~0xfffu))[(addr >> 12) & 1023u];
+    return (pte & 5u) == 5u;
+}
+int paging_user_range(unsigned int addr, unsigned int size, int write)
+{
+    if (!size) return 1;
+    if (addr < TOUR_USER_BASE || addr >= TOUR_USER_END || size > TOUR_USER_END - addr) return 0;
+    unsigned int cr3;
+    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+    if (cr3 == paging_get_kernel_directory()) return 0;
+    unsigned int *dir = (unsigned int *)cr3;
+    unsigned int end = (addr + size - 1u) & ~0xfffu;
+    unsigned int required = write ? 7u : 5u;
+    for (unsigned int page = addr & ~0xfffu;; page += 4096u) {
+        unsigned int pde = dir[page >> 22];
+        if ((pde & required) != required) return 0;
+        unsigned int pte = ((unsigned int *)(pde & ~0xfffu))[(page >> 12) & 1023u];
+        if ((pte & required) != required) return 0;
+        if (page == end) return 1;
+    }
+}
+int paging_user_string(unsigned int addr, unsigned int limit)
+{
+    for (unsigned int i = 0; i < limit; ++i) {
+        if (!paging_user_range(addr+i,1,0)) return 0;
+        if (!*(const char *)(addr+i)) return 1;
+    }
+    return 0;
 }

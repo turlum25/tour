@@ -2,6 +2,7 @@
 #define KEYBOARD_H
 
 #include "kernel.h"
+#include "net/network.h"
 #include "fb.h"
 #include "drivers/ps2.h"
 
@@ -143,6 +144,7 @@ static inline void *read_keyboard_input_32(char *start, char *end)
     *start = '\0';
 
     for (;;) {
+        network_poll();
         char ch = key_buffer_pop();
         if (ch == 0) {
             asm volatile("hlt");
@@ -230,6 +232,7 @@ static inline void *read_keyboard_input_multi(char *start, char *end)
     uint32_t capacity = (uint32_t)(end - start);
 
     for (;;) {
+        network_poll();
         char ch = key_buffer_pop();
         if (ch == 0) {
             asm volatile("hlt");

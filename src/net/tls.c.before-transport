@@ -1,0 +1,282 @@
+#include "kernel.h"
+#include "net/network.h"
+#include "net/tls.h"
+#include "lwip/tcp.h"
+#include "lwip/sys.h"
+#include "mbedtls/ssl.h"
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/entropy.h"
+#include "mbedtls/x509_crt.h"
+#include "psa/crypto.h"
+#include "tls_roots.h"
+
+#define STREAM_CAP 16384u
+#define TLS_TIMEOUT 60000u
+
+static struct {
+    struct tcp_pcb *pcb;
+    unsigned head, used;
+    int connected, eof, failed;
+    uint32_t deadline_start;
+    unsigned char rx[STREAM_CAP];
+} stream;
+extern unsigned int sys_rtc_unix_time(void);
+
+static int timed_out(void)
+{
+    return (uint32_t)(sys_now() - stream.deadline_start) >= TLS_TIMEOUT;
+}
+
+static void stream_error(void *arg, err_t error)
+{
+    (void)arg; (void)error;
+    stream.pcb = 0;
+    stream.failed = 1;
+}
+
+static err_t stream_connected(void *arg, struct tcp_pcb *pcb, err_t error)
+{
+    (void)arg; (void)pcb;
+    if (error != ERR_OK) { stream.failed = 1; return error; }
+    stream.connected = 1;
+    return ERR_OK;
+}
+
+static err_t stream_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t error)
+{
+    (void)arg;
+    if (error != ERR_OK) {
+        if (p) pbuf_free(p);
+        stream.failed = 1;
+        tcp_abort(pcb);
+        stream.pcb = 0;
+        return ERR_ABRT;
+    }
+    if (!p) { stream.eof = 1; return ERR_OK; }
+    // dont overwrite shit we havent read yet
+    if (p->tot_len > STREAM_CAP - stream.used) return ERR_MEM;
+    unsigned tail = (stream.head + stream.used) % STREAM_CAP;
+    unsigned first = STREAM_CAP - tail;
+    if (first > p->tot_len) first = p->tot_len;
+    pbuf_copy_partial(p, stream.rx + tail, (u16_t)first, 0);
+    if (first < p->tot_len)
+        pbuf_copy_partial(p, stream.rx, (u16_t)(p->tot_len - first), (u16_t)first);
+    stream.used += p->tot_len;
+    pbuf_free(p);
+    return ERR_OK;
+}
+
+static int stream_read(void *arg, unsigned char *out, size_t len)
+{
+    (void)arg;
+    while (!stream.used && !stream.eof && !stream.failed && !timed_out()) network_poll();
+    if (timed_out()) return MBEDTLS_ERR_SSL_TIMEOUT;
+    if (stream.failed) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (!stream.used) return 0;
+    if (len > stream.used) len = stream.used;
+    size_t first = STREAM_CAP - stream.head;
+    if (first > len) first = len;
+    memcpy(out, stream.rx + stream.head, first);
+    if (first < len) memcpy(out + first, stream.rx, len - first);
+    stream.head = (stream.head + len) % STREAM_CAP;
+    stream.used -= len;
+    if (stream.pcb) tcp_recved(stream.pcb, (u16_t)len);
+    return (int)len;
+}
+
+static int stream_write(void *arg, const unsigned char *data, size_t len)
+{
+    (void)arg;
+    while (stream.pcb && !stream.failed && !timed_out()) {
+        unsigned n = tcp_sndbuf(stream.pcb);
+        if (n > len) n = len;
+        if (n > 1460) n = 1460;
+        if (n) {
+            err_t r = tcp_write(stream.pcb, data, (u16_t)n, TCP_WRITE_FLAG_COPY);
+            if (r == ERR_OK) { tcp_output(stream.pcb); return (int)n; }
+            if (r != ERR_MEM) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+        }
+        network_poll();
+    }
+    return timed_out() ? MBEDTLS_ERR_SSL_TIMEOUT : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+
+static void stream_close(int graceful)
+{
+    struct tcp_pcb *p = stream.pcb;
+    stream.pcb = 0;
+    if (!p) return;
+    tcp_arg(p, 0);
+    tcp_err(p, 0);
+    tcp_recv(p, 0);
+    tcp_sent(p, 0);
+    tcp_poll(p, 0, 0);
+    if (!graceful || tcp_close(p) != ERR_OK) tcp_abort(p);
+}
+
+static int header_is(const char *p, unsigned n, const char *name)
+{
+    unsigned i = 0;
+    while (i < n && name[i] && tolower((unsigned char)p[i]) == name[i]) ++i;
+    return i == n && name[i] == 0;
+}
+
+static int http_eof_complete(const char *p, unsigned n)
+{
+    unsigned i = 0, length = 0;
+    int have_length = 0;
+    if (n < 13 || (memcmp(p, "HTTP/1.0 ", 9) && memcmp(p, "HTTP/1.1 ", 9))) return 0;
+    if (p[9] < '2' || p[9] > '5' || p[10] < '0' || p[10] > '9' ||
+        p[11] < '0' || p[11] > '9' || p[12] != ' ') return 0;
+    while (i + 1 < n && !(p[i] == '\r' && p[i+1] == '\n')) ++i;
+    if (i + 1 >= n) return 0;
+    i += 2;
+    while (i + 1 < n) {
+        if (p[i] == '\r' && p[i+1] == '\n') {
+            unsigned status = (p[9]-'0')*100 + (p[10]-'0')*10 + p[11]-'0';
+            if (status == 204 || status == 304) return n == i+2;
+            return have_length && length == n-i-2;
+        }
+        unsigned end = i, colon = i;
+        while (end + 1 < n && !(p[end] == '\r' && p[end+1] == '\n')) ++end;
+        if (end + 1 >= n) return 0;
+        while (colon < end && p[colon] != ':') {
+            unsigned char c = p[colon];
+            if (!isalnum(c) && c != '-' && c != '_') return 0;
+            ++colon;
+        }
+        if (colon == i || colon == end) return 0;
+        if (header_is(p+i, colon-i, "transfer-encoding")) return 0;
+        if (header_is(p+i, colon-i, "content-length")) {
+            if (have_length) return 0;
+            have_length = 1;
+            unsigned j = colon+1;
+            while (j < end && (p[j] == ' ' || p[j] == '\t')) ++j;
+            if (j == end || p[j] < '0' || p[j] > '9') return 0;
+            while (j < end && p[j] >= '0' && p[j] <= '9') {
+                unsigned d = p[j++]-'0';
+                if (length > (n-d)/10) return 0;
+                length = length*10+d;
+            }
+            while (j < end && (p[j] == ' ' || p[j] == '\t')) ++j;
+            if (j != end) return 0;
+        }
+        i = end+2;
+    }
+    return 0;
+}
+
+int tour_tls_exchange(const ip_addr_t *ip, unsigned short port, const char *host,
+    const char *request, unsigned request_len, char *response, unsigned capacity,
+    unsigned *received, int *truncated)
+{
+    static mbedtls_ssl_context ssl;
+    static mbedtls_ssl_config config;
+    static mbedtls_x509_crt roots;
+    static mbedtls_entropy_context entropy;
+    static mbedtls_ctr_drbg_context drbg;
+    unsigned char probe[32];
+    int rc = 0, ok = 0;
+    *received = 0;
+    *truncated = 0;
+    if (capacity < 2) return 0;
+    response[0] = 0;
+    ip_addr_t literal;
+    if (ipaddr_aton(host, &literal)) {
+        print("TLS requires a DNS hostname for certificate verification\n");
+        return 0;
+    }
+    uint32_t now = sys_rtc_unix_time();
+    if (now < 1704067200u || now > 4102444800u) {
+        print("TLS: set the RTC to the correct UTC time\n");
+        return 0;
+    }
+    int seeded = tour_secure_random(probe, sizeof(probe));
+    for (volatile unsigned char *p = probe; p < probe + sizeof(probe); ++p) *p = 0;
+    if (!seeded) {
+        print("TLS: secure entropy unavailable (RDRAND required)\n");
+        return 0;
+    }
+    memset(&stream, 0, sizeof(stream));
+    // gotta initialise all this shit before we can connect
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&config);
+    mbedtls_x509_crt_init(&roots);
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&drbg);
+    if ((rc = psa_crypto_init()) != PSA_SUCCESS) goto done;
+    if ((rc = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
+              (const unsigned char *)"TOUR TLS", 8)) != 0) goto done;
+    if ((rc = mbedtls_x509_crt_parse(&roots, tour_ca_bundle, sizeof(tour_ca_bundle))) != 0) goto done;
+    if ((rc = mbedtls_ssl_config_defaults(&config, MBEDTLS_SSL_IS_CLIENT,
+              MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) != 0) goto done;
+    mbedtls_ssl_conf_min_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_max_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_3);
+    // dont trust random fucking certificates
+    mbedtls_ssl_conf_authmode(&config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&config, &roots, 0);
+    mbedtls_ssl_conf_rng(&config, mbedtls_ctr_drbg_random, &drbg);
+    if ((rc = mbedtls_ssl_setup(&ssl, &config)) != 0) goto done;
+    if ((rc = mbedtls_ssl_set_hostname(&ssl, host)) != 0) goto done;
+    stream.deadline_start = sys_now();
+    stream.pcb = tcp_new_ip_type(IP_GET_TYPE(ip));
+    if (!stream.pcb) { rc = MBEDTLS_ERR_SSL_ALLOC_FAILED; goto done; }
+    tcp_err(stream.pcb, stream_error);
+    tcp_recv(stream.pcb, stream_recv);
+    if (tcp_connect(stream.pcb, ip, port, stream_connected) != ERR_OK) {
+        rc = MBEDTLS_ERR_SSL_INTERNAL_ERROR; goto done;
+    }
+    while (!stream.connected && !stream.failed && !timed_out()) network_poll();
+    if (!stream.connected || stream.failed || timed_out()) {
+        rc = MBEDTLS_ERR_SSL_TIMEOUT; goto done;
+    }
+    mbedtls_ssl_set_bio(&ssl, 0, stream_write, stream_read, 0);
+    // fuck this handshake shit
+    do { rc = mbedtls_ssl_handshake(&ssl); }
+    while ((rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) && !timed_out());
+    if (rc) goto done;
+    if (mbedtls_ssl_get_verify_result(&ssl) != 0 || !mbedtls_ssl_get_peer_cert(&ssl)) {
+        rc = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED; goto done;
+    }
+    print("TLS negotiated: "); print(mbedtls_ssl_get_version(&ssl)); print("\n");
+    for (unsigned offset = 0; offset < request_len;) {
+        if (timed_out()) { rc = MBEDTLS_ERR_SSL_TIMEOUT; goto done; }
+        rc = mbedtls_ssl_write(&ssl, (const unsigned char *)request + offset, request_len - offset);
+        if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+        if (rc <= 0) goto done;
+        offset += (unsigned)rc;
+    }
+    while (*received < capacity - 1) {
+        if (timed_out()) { rc = MBEDTLS_ERR_SSL_TIMEOUT; goto done; }
+        rc = mbedtls_ssl_read(&ssl, (unsigned char *)response + *received, capacity - 1 - *received);
+        if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+        if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) { ok = 1; break; }
+        // dont just assume the response is fucked cause the server closed it
+        if (rc == 0) {
+            ok = http_eof_complete(response, *received);
+            break;
+        }
+        if (rc < 0) goto done;
+        *received += (unsigned)rc;
+    }
+    if (*received == capacity - 1) { *truncated = 1; ok = 1; }
+    if (ok && !*truncated && rc != 0) (void)mbedtls_ssl_close_notify(&ssl);
+ done:
+    response[*received] = 0;
+    if (!ok) {
+        print("TLS failed, incomplete response or verification error: ");
+        print_hex((unsigned)rc);
+        print("\nHTTP bytes received: ");
+        print_uint(*received);
+        print("\n");
+    }
+    // gotta free all this shit even if it failed
+    stream_close(ok && !*truncated);
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&config);
+    mbedtls_x509_crt_free(&roots);
+    mbedtls_ctr_drbg_free(&drbg);
+    mbedtls_entropy_free(&entropy);
+    memset(&stream, 0, sizeof(stream));
+    return ok;
+}

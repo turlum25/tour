@@ -65,6 +65,8 @@ Note from dev:
 #include "interrupts/pic.h"
 #include "drivers/ps2.h"
 #include "drivers/pci.h"
+#include "drivers/usb.h"
+#include "net/network.h"
 #include "mm/pmm.h"
 
 #include "shrek.h" // shrek.png
@@ -579,7 +581,7 @@ int sys_fs_unlink_raw(const char *path) {
 
 // Commands.
 void ver() {
-    printcol("TOUR (TOUR Offends UNIX Rules)\nBy Turlum25\n=========================\n", VGA_COLOR_GREEN);
+    printcol("TOUR (TOUR Offends UNIX Rules)\nBy Turlum25\nNetworking contributor: DYTRootRed\n=========================\n", VGA_COLOR_GREEN);
     printcolvar((uint32_t)"Version : ", 0, VGA_COLOR_RED);
     VERSION(VGA_COLOR_YELLOW);
     printcol("\n", VGA_COLOR_YELLOW);
@@ -594,13 +596,14 @@ static int shell_next_token(const char **cursor, char *out, size_t max_len);
 
 
 void help() {
+    print("netinfo / ifconfig - show network status\nnettest - UDP loopback\ndhcp - restart DHCP\nping HOST - ICMP echo\nnslookup HOST - DNS\nnslookup6 HOST - IPv6 DNS\nhttpget http(s)://HOST/PATH - HTTP or HTTPS\nhttppost URL TEXT - HTTP or HTTPS POST\n");
     printcol("help    - show this message\n", VGA_COLOR_WHITE);
     printcol("ver     - show version\n", VGA_COLOR_WHITE); // Practically useless after i made fetch.
     printcol("clear   - clear screen\n", VGA_COLOR_WHITE);
     printcol("echo    - repeat text \n", VGA_COLOR_WHITE);
     printcol("peek    - read a byte from RAM address\n", VGA_COLOR_WHITE);
     printcol("poke    - modify a byte at RAM address\n", VGA_COLOR_WHITE);
-    printcol("fetch   - get system and RAM info\n", VGA_COLOR_WHITE);
+    printcol("fetch   - get system and RAM info; fetch URL - download file\nusbscan - rescan USB HID; usbinfo - show USB and mouse state\n", VGA_COLOR_WHITE);
     printcol("time    - get current time in seconds since boot\n", VGA_COLOR_WHITE);
     printcol("sleep   - wait specific time\n", VGA_COLOR_WHITE);
     printcol("strpeek - read specific sector in SSD\n", VGA_COLOR_WHITE);
@@ -1191,12 +1194,15 @@ int initproc() {
     task_init();
     asm volatile ("sti");
     pci_scan();
+    usb_init(); // USB HID, PS/2 still works.
+    network_init(); // The internet is now TOUR's problem.
+    task_start_network_service();
     DetectCPU();
     checkprintram();
     // autopanic();
 	// tPyInit();
     
-    printcol("\nTOUR, by Turlum25, September, October, November, December 2026\n", VGA_COLOR_GREEN);
+    printcol("\nTOUR, by Turlum25, September, October, November, December 2026\nNetworking contributor: DYTRootRed\n", VGA_COLOR_GREEN);
     printcolvar((uint32_t)"Version detected: ", 0, VGA_COLOR_GREEN);
     VERSION(VGA_COLOR_YELLOW);
     printcol("\n[warning] You may not be booting off of disk.\n          Your data may be lost after rebooting.\n", VGA_COLOR_RED);
@@ -1226,7 +1232,7 @@ int initproc() {
     }
     else {
         printcol("FAILED\n", VGA_COLOR_RED);
-        nvme_mounted = 1;
+        nvme_mounted = 0;
     }
 
     if (!mounted && !nvme_mounted) {
@@ -2150,6 +2156,7 @@ static void tinycc(const char *command) {
         return;
     }
 
+    if (!out_path[0]) { print_text("tcc: specify -o app.elf, then run app.elf\n"); return; }
     TCCState *s = tcc_new();
     if (!s) {
         printcol("tcc: out of memory\n", VGA_COLOR_RED);
@@ -2157,7 +2164,7 @@ static void tinycc(const char *command) {
     }
 
     tcc_set_error_func(s, NULL, tcc_err_cb);
-    tcc_set_options(s, "-nostdinc -nostdlib -Wl,-Ttext=0x00400000");
+    tcc_set_options(s, "-nostdinc -nostdlib -Wl,-Ttext=0x10001000");
 
     tcc_add_sysinclude_path(s, "/nvme/tlibc");
     tcc_add_sysinclude_path(s, "/sata/tlibc");
@@ -2357,7 +2364,12 @@ void kernel_main(void) {
         str(buff, "edit", EDIT);
         TCC = strings_match(buff, "tcc") || StringPrefixMatch(buff, "tcc ");
 
-        if (HELP != 0) { help(); }
+        if (usb_command(buff)) { /* USB diagnostics. */ }
+        else if (!strcmp(buff,"usernettest")) {
+            extern void tour_user_network_test(void); tour_user_network_test();
+        }
+        else if (network_command(buff)) { /* The network nerds handled it. */ }
+        else if (HELP != 0) { help(); }
         else if (VER != 0) { ver(); }
         else if (ECHO != 0) { echo(buff); }
         else if (CLEAR != 0) { clear(); }

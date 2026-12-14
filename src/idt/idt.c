@@ -47,6 +47,11 @@ void isr_exception_handler(regs_t *r)
         }
     }
 
+    if ((r->cs & 3u) == 3u) {
+        print_text("\nUser process fault; terminating task\n");
+        task_exit(128 + (int)r->vector);
+    }
+
     uint32_t cr2, cr3;
     asm volatile("mov %%cr2, %0" : "=r"(cr2));
     asm volatile("mov %%cr3, %0" : "=r"(cr3));
@@ -100,10 +105,10 @@ void idt_init()
 }
 
 static unsigned int sched_ticks = 0;
-void irq0_handler(void) {
+void irq0_handler(unsigned int interrupted_cs) {
     timer_handler();
     if (++sched_ticks >= 10) {
         sched_ticks = 0;
-        task_schedule();
+        if ((interrupted_cs & 3u) == 3u) task_schedule();
     }
 }

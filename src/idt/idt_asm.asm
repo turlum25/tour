@@ -82,6 +82,7 @@ isr_common_stub:
     mov gs, ax
 
     push esp
+    cld
     call isr_exception_handler
     add esp, 4
 
@@ -112,6 +113,7 @@ keyboard_stub:
     mov fs, ax
     mov gs, ax
 
+    cld
     call keyboard_handler
 
     mov al, 0x20
@@ -140,7 +142,10 @@ timer_stub:
     mov al, 0x20
     out 0x20, al
 
+    cld
+    push dword [esp + 52]
     call irq0_handler
+    add esp, 4
 
     pop gs
     pop fs
@@ -169,6 +174,7 @@ linux_syscall_handler:
     push ecx
     push ebx
     push dword [esp + 40]
+    cld
     call linux_syscall_dispatch
     add esp, 16
 
