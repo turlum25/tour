@@ -28,6 +28,8 @@ Re: Everything other than main.c is practically not spaghetti code.
 - Image loading
 - NVMe R/W
 - SATA R/W
+- Internet
+
 
 # Minimum specs to run TOUR
 
@@ -45,8 +47,31 @@ First off, you need:
 
 How to compile:
 - CD to your TOUR folder.
-- Run `python3 compile.py`, it'll help you. What are you, a manual psycho? If yes, there are a bunch of Makefiles in /src, /testprog, and /tlibc/testprog. Enjoy.
-- 
+- Clone `https://github.com/turlum25/tourtcc.git` (yes i wrote it manually) into src/ and rename it to "tcc" in, you guessed it, /src
+- Run `python3 build.py`, it'll help you. What are you, a manual psycho? If yes, there are a bunch of Makefiles in /src, /testprog, and /tlibc/testprog. Enjoy.
+- Profit
+
+# How to run with internet support (and disk.img made already)
+
+Run:
+```
+qemu-system-i386 \                                  
+               -enable-kvm \
+               -cpu host \
+               -m 128M \
+               -cdrom tour-grub.iso \
+               -boot d \
+               -drive file=src/disk.img,format=raw,if=none,id=nvm \
+               -device nvme,serial=deadbeef,drive=nvm \
+               -netdev user,id=net0 \
+               -device rtl8139,netdev=net0 \
+               -display gtk -no-reboot -no-shutdown -d int,cpu_reset -D /tmp/qemu.log
+```
+
+That's all you need to use.
+But I warn you, this uses a lot of memory (128M). This is my primary test command so feel free to use it 
+
+  
 # Commands
 
 ```
