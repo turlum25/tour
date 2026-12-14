@@ -48,9 +48,16 @@ void isr_exception_handler(regs_t *r)
     }
 
     if ((r->cs & 3u) == 3u) {
-        print_text("\nUser process fault; terminating task\n");
+        uint32_t u_cr2;
+        asm volatile("mov %%cr2, %0" : "=r"(u_cr2));
+        print_text("\nUser process fault EXC="); print_uint(r->vector);
+        print_text(" EIP=0x"); print_hex(r->eip);
+        print_text(" CR2=0x"); print_hex(u_cr2);
+        print_text(" ERR=0x"); print_hex(r->error_code);
+        print_text("\n");
         task_exit(128 + (int)r->vector);
     }
+
 
     uint32_t cr2, cr3;
     asm volatile("mov %%cr2, %0" : "=r"(cr2));

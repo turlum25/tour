@@ -58,8 +58,8 @@ void network_init(void) {
 #else
     lwip_init();started=1;
 #endif
-    print("[net] lwIP awake. The internet has been warned.\n");
-    if(!rtl8139_init(mac)) {print("[net] No RTL8139 found; loopback only.\n");goto init_done;}
+    print("[net] lwIP awake\n");
+    if(!rtl8139_init(mac)) {print("[net] No RTL8139 found; loopback only\n");goto init_done;}
     ip4_addr_t zero;ip4_addr_set_zero(&zero);
     if(!netif_add(&nic,&zero,&zero,&zero,0,interface_init,ethernet_input)) goto init_done;
     online=1;netif_set_default(&nic);
@@ -68,7 +68,7 @@ void network_init(void) {
     netif_set_ip6_autoconfig_enabled(&nic, 1);
     netif_set_up(&nic);
     if(rtl8139_link()) netif_set_link_up(&nic);
-    if(dhcp_start(&nic)!=ERR_OK) print("[net] DHCP failed to start.\n");
+    if(dhcp_start(&nic)!=ERR_OK) print("[net] DHCP failed to start\n");
 init_done:
 #ifdef TOUR_SOCKET_PREVIEW
     UNLOCK_TCPIP_CORE();
@@ -506,7 +506,7 @@ int network_command(const char *s) {
     if(!started) return 0;
 #ifdef TOUR_CURL_PREVIEW
     if(!strcmp(s,"nethelp")) {print("fetch URL - download to disk\nhttpget URL - libcurl preview\nhttpstream URL - libcurl full transfer\nhttppost URL TEXT - libcurl POST\nwebhook HTTPS_DISCORD_URL - send hello\nsockettest - TCP/UDP loopback\nlegacyhttpget URL - old client\n");return 1;}
-    if(!strncmp(s,"fetch ",6)){tour_fetch(s+6);return 1;}
+    if(!strncmp(s,"furl ",6)){tour_fetch(s+6);return 1;}
     if(!strncmp(s,"httpget ",8)){tour_curl_transfer(s+8,0,TOUR_CURL_PREVIEW_BODY);return 1;}
     if(!strncmp(s,"httpstream ",11)){tour_curl_transfer(s+11,0,TOUR_CURL_COUNT_BODY);return 1;}
     if(!strncmp(s,"httppost ",9)){

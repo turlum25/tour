@@ -83,6 +83,8 @@ uint8_t CurrentSec = 0;
 #include <stdint.h>
 #include <stddef.h>
 
+char CPUFull[100];
+
 
 char current_directory[256] = "/";
 
@@ -596,7 +598,6 @@ static int shell_next_token(const char **cursor, char *out, size_t max_len);
 
 
 void help() {
-    print("netinfo / ifconfig - show network status\nnettest - UDP loopback\ndhcp - restart DHCP\nping HOST - ICMP echo\nnslookup HOST - DNS\nnslookup6 HOST - IPv6 DNS\nhttpget http(s)://HOST/PATH - HTTP or HTTPS\nhttppost URL TEXT - HTTP or HTTPS POST\n");
     printcol("help    - show this message\n", VGA_COLOR_WHITE);
     printcol("ver     - show version\n", VGA_COLOR_WHITE); // Practically useless after i made fetch.
     printcol("clear   - clear screen\n", VGA_COLOR_WHITE);
@@ -625,6 +626,15 @@ void help() {
     print("rm      - Remove directories or files\n");
     print("mkdir   - Make directories\n");
     print("edit    - Create and modify files\n");
+    print("\n\nnetinfo / ifconfig          - show network status\n"
+             "nettest                     - UDP loopback\n"
+             "dhcp                        - restart DHCP\n"
+             "ping HOST                   - ICMP echo\n"
+             "nslookup HOST               - DNS\n"
+             "nslookup6 HOST              - IPv6 DNS\n"
+             "httpget http(s)://HOST/PATH - HTTP or HTTPS\n"
+             "httppost URL TEXT           - HTTP or HTTPS POST\n\n");
+
     printcol("\nreboot  - reboot computer [WARNING: triple faulter]\n", VGA_COLOR_WHITE);
 }
 void echo(const char *buffer) {
@@ -874,8 +884,9 @@ void fetch() {
     VERSION(VGA_COLOR_YELLOW);
     print("\n");
     printcolvar((uint32_t)"CPU          : ", 0, VGA_COLOR_WHITE);
-    printcolvar((uint32_t)CPUType, 0, VGA_COLOR_YELLOW);
-    print("\n");
+    printcolvar((uint32_t)CPUFull, 0, VGA_COLOR_YELLOW);
+    print("\nCPU Codename :");
+    printcol(CPUType, VGA_GREEN);
     
     uint32_t print_taken = (uint32_t)TakenRAM;
     uint32_t print_total = (uint32_t)TotalRAM; /*TotalRAM always will print 640KB. That's what the fucking BIOS sees apparently.
@@ -1199,7 +1210,7 @@ int initproc() {
     // autopanic();
 	// tPyInit();
     
-    printcol("\nTOUR, by Turlum25, September, October, November, December 2026\nNetworking contributor: DYTRootRed\n", VGA_COLOR_GREEN);
+    printcol("\nTOUR, by Turlum25 and DYTRootRed, September, October, November, December 2026\n", VGA_COLOR_GREEN);
     printcolvar((uint32_t)"Version detected: ", 0, VGA_COLOR_GREEN);
     VERSION(VGA_COLOR_YELLOW);
     printcol("\n[warning] You may not be booting off of disk.\n          Your data may be lost after rebooting.\n", VGA_COLOR_RED);
@@ -1250,7 +1261,7 @@ int initproc() {
 	/*Dear contributor:
 	  Please place your new drivers properly. Thank you.*/
 	
-	usb_init(); // USB HID, PS/2 still works.
+	print("\n"); usb_init(); // USB HID, PS/2 still works.
     network_init(); // The internet is now TOUR's problem.
     task_start_network_service();
 
@@ -2236,8 +2247,32 @@ static void tinycc(const char *command) {
     tcc_delete(s);
 }
 
+void autodisk() { // Basic shit don't need AI nowadays
+    int nvme = 0;
+    int sata = 0;
 
-
+    if (nvme_mounted == 1 && mounted == 1) {
+        strsee(20);
+        str(SeeData, "default", sata);
+        nvmesee(20);
+        str(SeeData, "default", nvme);
+        if (nvme == 1 && sata == 0) {
+            strcpy(current_directory, "/nvme");
+            return;
+        }
+        else if (sata == 1 && nvme == 0) {
+            strcpy(current_directory, "/sata");
+            return;
+        }
+        else if (sata == 1 && nvme == 1) {
+            print("[note] System will default to / if both sata and nvme are labeled as default.\n");
+            return;
+        }
+    }
+    if (nvme_mounted == 1 && mounted == 0) { strcpy(current_directory, "/nvme"); return; }
+    else if (mounted == 1 && nvme_mounted == 0) { strcpy(current_directory, "/sata"); return; }
+    else { print("[note] Defaulting to / \n"); return; }
+}
 
 // Why do I not comment at all in super fucking duper complicated functions? 
 
@@ -2298,6 +2333,7 @@ void kernel_main(void) {
     static uint8_t TCC = 0;
 
     initproc();
+    autodisk();
     
     if (shell != 99) {printcol("\nType 'help' for a list of commands.\n", VGA_COLOR_GREEN);}
 
@@ -2367,6 +2403,7 @@ void kernel_main(void) {
         MKDIR = strings_match(buff, "mkdir") || StringPrefixMatch(buff, "mkdir ");
         str(buff, "edit", EDIT);
         TCC = strings_match(buff, "tcc") || StringPrefixMatch(buff, "tcc ");
+
 
         if (usb_command(buff)) { /* USB diagnostics. */ }
         else if (!strcmp(buff,"usernettest")) {

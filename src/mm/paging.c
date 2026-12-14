@@ -241,8 +241,9 @@ void paging_free_user_directory(unsigned int dir_phys)
 
 int paging_handle_page_fault(unsigned int fault_addr, unsigned int error_code)
 {
-    if ((error_code & 5u) != 4u) return 0; /* user-mode nonpresent only */
+    if ((error_code & 0x1u) != 0u) return 0; 
     if (fault_addr < TOUR_USER_BASE || fault_addr >= TOUR_USER_END) return 0;
+
     if ((error_code & 0x1u) != 0u) return 0;
     if (fault_addr < 0x00380000u) return 0;
 

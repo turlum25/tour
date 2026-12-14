@@ -18,9 +18,9 @@
 #include "../kernel.h"
 
 char sysname[65] = "tour"; // TOUR
-char vernum[65] = "0.08"; // eg 0.06b2
+char vernum[65] = "0.09"; // eg 0.06b2
 char branch[65] = "branch:main"; // What branch this is in.
-char build[65] = "release:rewrite";
+char build[65] = "RELEASE";
 
 int VERSION(int COLOR) { // This will never \n
     // Notes: This int just prints the version. Mod however you like, forkers 

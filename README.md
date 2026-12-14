@@ -28,15 +28,10 @@ Re: Everything other than main.c is practically not spaghetti code.
 - Image loading
 - NVMe R/W
 - SATA R/W
-- DOOM
-- yum
-- brag about doom
-- stuff
-- loren ipsum blah blah
 
 # Minimum specs to run TOUR
 
-- 8MB, but I suggest 16MB for stability, suggested 64-128MB to run DOOM.
+- 8MB, but I suggest 16MB for stability.
 - Intel i486 (always locked here. who uses a 386)
 
 # Building TOUR
@@ -129,12 +124,6 @@ It's in /sata and /nvme. If /sata is not mounted, it's empty, same goes to NVMe.
 
 Oh yes it can! TOUR runs really well in my laptop (Xiaomi Notebook Air 13.3 2016). If it can run on that, then it can run on *your* computer too!
 
-# Self host DOOM?
-
-Yeah! DOOM can be compiled locally in TOUR itself and ran from it. FULLY self hosting.
-
-It runs just as smooth as it did in 1993 with a beautiful 35 FPS
-
 # Common questions
 
 - Wen eta better TOUR bootloadr?
@@ -143,7 +132,7 @@ Never. I decided to go to grub
 
 - Does it run Doom yet?
 
-Yes it does, after only 4 months of development! It just doesn't have audio and game-saving tho
+Almost, you can say that
 
 - Why can't it run on lower hardware specs?
 

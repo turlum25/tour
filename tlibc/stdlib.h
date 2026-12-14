@@ -25,14 +25,12 @@ typedef struct _tlibc_blk {
     struct _tlibc_blk *next;
 } _tlibc_blk_t;
 
-#define _TLIBC_HEAP_PTR ((_tlibc_blk_t **)0x00FFF000u)
-#define _TLIBC_BRK_PTR  ((uintptr_t *)0x00FFF004u)
-#define _TLIBC_END_ADDR 0x04000000u
-
+#define _TLIBC_HEAP_PTR ((_tlibc_blk_t **)0x1FFF0000u)
+#define _TLIBC_BRK_PTR  ((uintptr_t *)0x1FFF0004u)
 
 static inline void *malloc(size_t size) {
-    if (size == 0) return NULL;
-    if (*_TLIBC_BRK_PTR == 0) *_TLIBC_BRK_PTR = 0x01000000u;
+    if (*_TLIBC_BRK_PTR == 0) *_TLIBC_BRK_PTR = 0x20000000u;
+
     size = (size + 7u) & ~7u;
     _tlibc_blk_t *cur = (*_TLIBC_HEAP_PTR);
     _tlibc_blk_t *last = NULL;
@@ -53,7 +51,6 @@ static inline void *malloc(size_t size) {
         cur = cur->next;
     }
     size_t total = sizeof(_tlibc_blk_t) + size;
-    if ((*_TLIBC_BRK_PTR) + total > _TLIBC_END_ADDR) return NULL;
     _tlibc_blk_t *blk = (_tlibc_blk_t *)(*_TLIBC_BRK_PTR);
     (*_TLIBC_BRK_PTR) += total;
     blk->size = size;
