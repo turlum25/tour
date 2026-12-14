@@ -132,7 +132,7 @@ Never. I decided to go to grub
 
 - Does it run Doom yet?
 
-Almost, you can say that
+Yes.
 
 - Why can't it run on lower hardware specs?
 
@@ -142,3 +142,4 @@ It's not like I'm managing NetBSD myself, you know. Either you're challenging me
 - gkostka for lwext4
 - erincandescent for elfload
 - My brain for not being a pea
+- DYTRootRed for contributing to the project! I hope you get a free cookie
