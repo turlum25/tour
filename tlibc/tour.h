@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-#define PRINT    0x00141541
-#define INPUTASM 0x00145636
+#define PRINT    0x00141601
+#define INPUTASM 0x001456f6
 #define SLEEP    0x00101b2a
 
 #define STR2(x) #x
