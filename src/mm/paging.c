@@ -113,6 +113,44 @@ static int map_extra_region(unsigned int region_addr, unsigned int region_size)
     return ok;
 }
 
+static void framebuffer_wc(unsigned int addr, unsigned int size)
+{
+    unsigned int a, b, c, d, oldflags, newflags, cr0, lo, hi;
+    if (!size || addr < 0x80000000u || (addr & 4095u) ||
+        size - 1 > 0xffffffffu - addr) return;
+
+    asm volatile("pushfl; popl %0" : "=r"(oldflags));
+    newflags = oldflags ^ (1u << 21);
+    asm volatile("pushl %0; popfl; pushfl; popl %0" : "+r"(newflags) :: "cc");
+    asm volatile("pushl %0; popfl" :: "r"(oldflags) : "cc");
+    if (!((newflags ^ oldflags) & (1u << 21))) return;
+
+    a = 1;
+    asm volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+    if ((d & ((1u << 16) | (1u << 5))) != ((1u << 16) | (1u << 5))) return;
+
+    asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x277u));
+    if (lo != 0x00070406u || (hi != 0x00070406u && hi != 0x01070406u)) return;
+
+    if (hi != 0x01070406u) {
+        asm volatile("mov %%cr0, %0" : "=r"(cr0));
+        unsigned int disabled = (cr0 | (1u << 30)) & ~(1u << 29);
+        asm volatile("mov %0, %%cr0; wbinvd" :: "r"(disabled) : "memory");
+        asm volatile("wrmsr" :: "a"(lo), "d"(0x01070406u), "c"(0x277u) : "memory");
+        asm volatile("wbinvd; mov %0, %%cr0" :: "r"(cr0) : "memory");
+    }
+
+    unsigned int aligned_size = (size + 4095u) & ~4095u;
+    for (unsigned int off = 0; off < aligned_size; off += 4096u) {
+        unsigned int va = addr + off;
+        unsigned int pde = page_directory[va >> 22];
+        if (!(pde & PAGE_PRESENT)) continue;
+        unsigned int *pt = (unsigned int *)(pde & ~4095u);
+        pt[(va >> 12) & 1023u] |= 0x98u;
+    }
+}
+
+
 void paging_init(unsigned int extra_region_addr, unsigned int extra_region_size)
 {
     for (unsigned int table = 0; table < TABLES_NEEDED; table++) {
@@ -130,17 +168,25 @@ void paging_init(unsigned int extra_region_addr, unsigned int extra_region_size)
         page_directory[table] = 0;
     }
 
-    map_extra_region(extra_region_addr, extra_region_size);
+    if (map_extra_region(extra_region_addr, extra_region_size)) {
+        framebuffer_wc(extra_region_addr, extra_region_size);
+    }
 
     enable_paging((unsigned int)&page_directory[0]);
 }
 
+
 int paging_map_region(unsigned int phys_addr, unsigned int size)
 {
-    if (size && (phys_addr + size - 1 < phys_addr ||
-        (phys_addr < TOUR_USER_END && phys_addr + size - 1 >= TOUR_USER_BASE))) return 0;
+    if (size) {
+        unsigned int end = phys_addr + size - 1;
+        if (end < phys_addr) return 0;
+        if (phys_addr < 0x80000000u && end >= TOUR_USER_BASE) return 0;
+        if (phys_addr < 0xC0000000u && end >= 0xBFF00000u) return 0;
+    }
     return map_extra_region(phys_addr, size);
 }
+
 
 unsigned int paging_create_user_directory(void)
 {

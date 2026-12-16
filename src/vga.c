@@ -5,6 +5,10 @@
 #include "headers/io.h"
 
 unsigned char* fb_addr = 0;
+unsigned char* fb_back_ptr = 0;
+unsigned int fb_back_size = 0;
+unsigned char* fb_front_ptr = 0;
+
 unsigned int fb_pitch  = 0;
 unsigned int fb_width  = 0;
 unsigned int fb_height = 0;
@@ -117,6 +121,3 @@ void print_hex(unsigned int n)
 
 
 void print_text(const char *t) {fb_print(t, VGA_WHITE);}
-
-
-

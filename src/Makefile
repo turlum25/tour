@@ -234,4 +234,6 @@ ifeq ($(TOUR_CURL),1)
 # dont compile all the hot paths at fucking O0
 $(OBJ_DIR)/runtime.o $(OBJ_DIR)/mm/heap.o $(OBJ_DIR)/net/port/platform.o $(OBJ_DIR)/net/network.o $(OBJ_DIR)/drivers/net/rtl8139.o $(patsubst %.c,$(OBJ_DIR)/%.o,$(LWIP_SRCS) $(SOCKET_SRCS)): CFLAGS += -O2
 $(OBJ_DIR)/runtime.o $(OBJ_DIR)/mm/heap.o $(OBJ_DIR)/net/port/platform.o $(OBJ_DIR)/net/network.o $(OBJ_DIR)/drivers/net/rtl8139.o $(patsubst %.c,$(OBJ_DIR)/%.o,$(LWIP_SRCS) $(SOCKET_SRCS)): Makefile
+$(OBJ_DIR)/vga.o $(LWEXT4_OBJ): CFLAGS += -O2
+
 endif

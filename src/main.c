@@ -583,7 +583,7 @@ int sys_fs_unlink_raw(const char *path) {
 
 // Commands.
 void ver() {
-    printcol("TOUR (TOUR Offends UNIX Rules)\nBy Turlum25\nNetworking contributor: DYTRootRed\n=========================\n", VGA_COLOR_GREEN);
+    printcol("TOUR (TOUR Offends UNIX Rules)\nBy Turlum25, DYTRootRed\n=====================================\n", VGA_COLOR_GREEN);
     printcolvar((uint32_t)"Version : ", 0, VGA_COLOR_RED);
     VERSION(VGA_COLOR_YELLOW);
     printcol("\n", VGA_COLOR_YELLOW);
@@ -885,7 +885,7 @@ void fetch() {
     print("\n");
     printcolvar((uint32_t)"CPU          : ", 0, VGA_COLOR_WHITE);
     printcolvar((uint32_t)CPUFull, 0, VGA_COLOR_YELLOW);
-    print("\nCPU Codename :");
+    print("\nCPU Codename : ");
     printcol(CPUType, VGA_GREEN);
     
     uint32_t print_taken = (uint32_t)TakenRAM;
@@ -893,7 +893,7 @@ void fetch() {
                                                  Really damn irritating. Hope some smartass fixes it.
                                                  Re: Fixed. Meh.*/                                    
 
-    printcolvar((uintptr_t)"RAM Taken    : ", 0, VGA_COLOR_WHITE);
+    printcolvar((uintptr_t)"\nRAM Taken    : ", 0, VGA_COLOR_WHITE);
     printcolvar(print_taken, 1, VGA_COLOR_YELLOW);
     printcolvar((uintptr_t)"KB / ", 0, VGA_COLOR_YELLOW);
     printcolvar(print_total, 1, VGA_COLOR_YELLOW); 
@@ -1194,6 +1194,7 @@ int fileinit() {
 }
 
 
+
 // Starts up username, disk drivers.
 
 int initproc() {
@@ -1221,9 +1222,23 @@ int initproc() {
     printcol("\n[note] This disk driver is still in development. Please use in caution. \n", VGA_COLOR_YELLOW);
     sleep(0.5);
     
+    if (pci_get_device_count() == 0) {
+        pci_scan();
+    }
+
+    // I actually crashed out SO fucking hard here. IASHEGSEUIYG
+    // Ykw? I'll use AI just for this. 
     print("[SATA] Initialising SATA... ");
-    paging_map_region(0xFEBF1000u, 0x10000u);
-    if (sata_detect_device(&primary_sata_master, 0x1F0, 0x3F6, 0)) {
+    pci_device_t *ahci_dev = pci_find_device(0x01, 0x06, 0xFF);
+    int can_sata = 1;
+    if (ahci_dev) {
+        pci_enable_device(ahci_dev);
+        unsigned int abar = pci_get_bar_address(ahci_dev, 5) & ~0xFu;
+        if (abar == 0 || !paging_map_region(abar & ~0xFFFu, 0x10000u)) {
+            can_sata = 0;
+        }
+    }
+    if (can_sata && sata_detect_device(&primary_sata_master, 0x1F0, 0x3F6, 0)) {
         printcol("OK", VGA_GREEN);
         mounted = 1;
     } else {
@@ -1231,21 +1246,25 @@ int initproc() {
     }
 
     print("\n[NVMe] Initialising NVME... ");
-    paging_map_region(0xFEBF0000, 0x10000);
-    if (nvme_init() == 0) {
-        printcol("OK\n", VGA_COLOR_GREEN);
-
-        uint8_t buffer[512] = {0};
-        nvme_mounted = 1;
+    pci_device_t *nvme_dev = pci_find_device(0x01, 0x08, 0x02);
+    int can_nvme = 1;
+    if (nvme_dev) {
+        pci_enable_device(nvme_dev);
+        unsigned int nvme_bar = pci_get_bar_address(nvme_dev, 0) & ~0xFu;
+        if (nvme_bar == 0 || !paging_map_region(nvme_bar & ~0xFFFu, 0x10000u)) {
+            can_nvme = 0;
+        }
     }
-    else {
+    if (can_nvme && nvme_init() == 0) {
+        printcol("OK\n", VGA_GREEN);
+        nvme_mounted = 1;
+    } else {
         printcol("FAILED\n", VGA_COLOR_RED);
         nvme_mounted = 0;
     }
 
-    if (!mounted && !nvme_mounted) {
-        printcol("[warning] No mountable disks found.\n\n", VGA_COLOR_RED);
-    }
+
+
 
     username();
     /*
@@ -2284,7 +2303,7 @@ void autodisk() { // Basic shit don't need AI nowadays
 void kernel_main(void) __attribute__((noreturn, used));
 
 void kernel_main(void) {
-	shell = 0;
+	shell = 1;
     clear_screen(VGA_BLACK);
     extern uint32_t cursor_pos;
 

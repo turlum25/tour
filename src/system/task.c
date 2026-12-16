@@ -169,6 +169,16 @@ int task_spawn_elf(const unsigned char *image, unsigned int image_size, int ring
         }
     }
 
+    for (uint32_t heap_page = 0x20000000u; heap_page < 0x20800000u; heap_page += 0x1000u) {
+        if (!paging_map_user_page(target_cr3, heap_page)) {
+            print_text("[spawn] FAIL: heap map failed at "); print_hex(heap_page); print_text("\n");
+            paging_free_user_directory(target_cr3);
+            kfree(task_kstacks[slot]); task_kstacks[slot] = 0;
+            asm volatile("sti");
+            return -1;
+        }
+    }
+
     uint32_t *sp = (uint32_t *)kstack_top;
 
     if (ring == 0) {

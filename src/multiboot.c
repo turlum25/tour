@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "fb.h"
+#include "headers/screen.h"
 #include "mm/pmm.h"
 
 #define MULTIBOOT2_BOOTLOADER_MAGIC 0x36D76289u

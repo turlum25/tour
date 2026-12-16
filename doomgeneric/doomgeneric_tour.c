@@ -2,6 +2,9 @@
 #include "m_argv.h"
 #include "doomgeneric.h"
 
+#define DOOMGENERIC_RESX 320
+#define DOOMGENERIC_RESY 200
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -192,23 +192,63 @@ unsigned int linux_syscall_dispatch(
             unsigned int w = ecx;
             unsigned int h = edx;
             if (!fb_addr || !buf || fb_bpp != 32 || w == 0 || h == 0) return 0;
+
+            if (!fb_back_ptr || !fb_front_ptr) {
+                fb_attach_backbuffer();
+            }
+
             unsigned int dst_w = fb_width;
             unsigned int dst_h = (h * fb_width) / w;
             if (dst_h > fb_height) {
                 dst_h = fb_height;
                 dst_w = (w * fb_height) / h;
             }
+
             unsigned int ox = (fb_width - dst_w) / 2;
             unsigned int oy = (fb_height - dst_h) / 2;
-            for (unsigned int y = 0; y < dst_h; y++) {
-                uint32_t *dst = (uint32_t *)(fb_addr + (oy + y) * fb_pitch) + ox;
-                const uint32_t *src = buf + ((y * h) / dst_h) * w;
-                for (unsigned int x = 0; x < dst_w; x++) {
-                    dst[x] = src[(x * w) / dst_w];
+
+            uint32_t step_x = (w << 16) / dst_w;
+            uint32_t step_y = (h << 16) / dst_h;
+            uint32_t cur_y = 0;
+
+            if (fb_back_ptr && fb_front_ptr && fb_height * fb_pitch <= fb_back_size) {
+                for (unsigned int y = 0; y < dst_h; y++) {
+                    unsigned int row_off = (oy + y) * fb_pitch;
+                    uint32_t *dst = (uint32_t *)(fb_addr + row_off) + ox;
+                    uint32_t *back = (uint32_t *)(fb_back_ptr + row_off) + ox;
+                    uint32_t *front = (uint32_t *)(fb_front_ptr + row_off) + ox;
+                    const uint32_t *src = buf + (cur_y >> 16) * w;
+                    uint32_t cur_x = 0;
+
+                    for (unsigned int x = 0; x < dst_w; x++) {
+                        uint32_t px = src[cur_x >> 16];
+                        back[x] = px;
+                        if (px != front[x]) {
+                            front[x] = px;
+                            dst[x] = px;
+                        }
+                        cur_x += step_x;
+                    }
+                    cur_y += step_y;
+                }
+            } else {
+                for (unsigned int y = 0; y < dst_h; y++) {
+                    uint32_t *dst = (uint32_t *)(fb_addr + (oy + y) * fb_pitch) + ox;
+                    const uint32_t *src = buf + (cur_y >> 16) * w;
+                    uint32_t cur_x = 0;
+                    for (unsigned int x = 0; x < dst_w; x++) {
+                        dst[x] = src[cur_x >> 16];
+                        cur_x += step_x;
+                    }
+                    cur_y += step_y;
                 }
             }
-            return 1;
+            return 0;
         }
+
+
+
+
         case 20:
             return (unsigned int)kbd_raw_pop();
 

@@ -27,6 +27,12 @@ extern unsigned int current_fg;
 extern unsigned int current_bg;
 extern unsigned char current_vga_attr;
 
+extern unsigned char* fb_back_ptr;
+extern unsigned char* fb_front_ptr;
+extern unsigned int fb_back_size;
+
+extern void* kmalloc(unsigned int size);
+
 static inline void clear_screen_reset_cursor(void);
 
 static unsigned int color_to_rgb(unsigned char color)
@@ -65,23 +71,53 @@ static unsigned char rgb_to_vga_attr(unsigned int rgb)
     return attr;
 }
 
+static inline void fb_attach_backbuffer(void)
+{
+    if (!fb_addr || (fb_back_ptr && fb_front_ptr) || fb_height == 0 || fb_pitch == 0) return;
+    unsigned int sz = fb_height * fb_pitch;
+    unsigned char* back = (unsigned char*)kmalloc(sz);
+    unsigned char* front = (unsigned char*)kmalloc(sz);
+    if (back && front) {
+        unsigned char* dst = back;
+        unsigned char* src = fb_addr;
+        unsigned int words = sz / 4u;
+        asm volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
+
+        dst = front;
+        src = back;
+        words = sz / 4u;
+        asm volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
+
+        fb_back_size = sz;
+        fb_back_ptr = back;
+        fb_front_ptr = front;
+    }
+}
+
 static void put_pixel(unsigned int x, unsigned int y, unsigned int rgb)
 {
     if (!fb_addr || x >= fb_width || y >= fb_height) {
         return;
     }
 
-    unsigned char* p = fb_addr + y * fb_pitch + x * (fb_bpp / 8);
+    unsigned int offset = y * fb_pitch + x * (fb_bpp / 8);
+    unsigned char* p = fb_addr + offset;
+    unsigned char* bp = (fb_back_ptr && offset < fb_back_size) ? (fb_back_ptr + offset) : 0;
+    unsigned char* fp = (fb_front_ptr && offset < fb_back_size) ? (fb_front_ptr + offset) : 0;
 
     if (fb_bpp == 32) {
         p[0] = (unsigned char)(rgb & 0xFF);
         p[1] = (unsigned char)((rgb >> 8) & 0xFF);
         p[2] = (unsigned char)((rgb >> 16) & 0xFF);
         p[3] = (unsigned char)((rgb >> 24) & 0xFF);
+        if (bp) { bp[0] = p[0]; bp[1] = p[1]; bp[2] = p[2]; bp[3] = p[3]; }
+        if (fp) { fp[0] = p[0]; fp[1] = p[1]; fp[2] = p[2]; fp[3] = p[3]; }
     } else if (fb_bpp == 24) {
         p[0] = (unsigned char)(rgb & 0xFF);
         p[1] = (unsigned char)((rgb >> 8) & 0xFF);
         p[2] = (unsigned char)((rgb >> 16) & 0xFF);
+        if (bp) { bp[0] = p[0]; bp[1] = p[1]; bp[2] = p[2]; }
+        if (fp) { fp[0] = p[0]; fp[1] = p[1]; fp[2] = p[2]; }
     } else if (fb_bpp == 16) {
         unsigned char r = (unsigned char)((rgb >> 16) & 0xFF);
         unsigned char g = (unsigned char)((rgb >> 8) & 0xFF);
@@ -89,6 +125,8 @@ static void put_pixel(unsigned int x, unsigned int y, unsigned int rgb)
         unsigned short packed = (unsigned short)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
         p[0] = (unsigned char)(packed & 0xFF);
         p[1] = (unsigned char)((packed >> 8) & 0xFF);
+        if (bp) { bp[0] = p[0]; bp[1] = p[1]; }
+        if (fp) { fp[0] = p[0]; fp[1] = p[1]; }
     }
 }
 
@@ -102,11 +140,18 @@ static void draw_glyph(unsigned int col, unsigned int row, char c, unsigned int 
     if (fb_addr && fb_bpp == 32 && base_x + GLYPH_W <= fb_width &&
         base_y + GLYPH_H <= fb_height) {
         for (unsigned int gy = 0; gy < GLYPH_H; gy++) {
-            volatile uint32_t *pixels = (volatile uint32_t *)(fb_addr +
-                (base_y + gy) * fb_pitch + base_x * 4u);
+            unsigned int offset = (base_y + gy) * fb_pitch + base_x * 4u;
+            volatile uint32_t *pixels = (volatile uint32_t *)(fb_addr + offset);
+            uint32_t *bpixels = (fb_back_ptr && offset + GLYPH_W * 4u <= fb_back_size)
+                ? (uint32_t *)(fb_back_ptr + offset) : 0;
+            uint32_t *fpixels = (fb_front_ptr && offset + GLYPH_W * 4u <= fb_back_size)
+                ? (uint32_t *)(fb_front_ptr + offset) : 0;
             unsigned int bits = glyph[gy];
             for (unsigned int gx = 0; gx < GLYPH_W; gx++) {
-                pixels[gx] = (bits & (1u << gx)) ? fg : bg;
+                uint32_t color = (bits & (1u << gx)) ? fg : bg;
+                pixels[gx] = color;
+                if (bpixels) bpixels[gx] = color;
+                if (fpixels) fpixels[gx] = color;
             }
         }
         return;
@@ -146,6 +191,8 @@ static inline void screen_init(unsigned long long addr, unsigned int pitch,
     cols = fb_width / GLYPH_W;
     rows = fb_height / GLYPH_H;
     cursor_index = 0;
+
+    fb_attach_backbuffer();
 }
 
 static void scroll_screen(void)
@@ -162,20 +209,61 @@ static void scroll_screen(void)
         return;
     }
 
+    if (!fb_back_ptr || !fb_front_ptr) {
+        fb_attach_backbuffer();
+    }
+
     unsigned int row_bytes = GLYPH_H * fb_pitch;
-    unsigned char* dst = fb_addr;
-    unsigned char* src = fb_addr + row_bytes;
+    unsigned int total_bytes = row_bytes * rows;
     unsigned int bytes_to_move = row_bytes * (rows - 1);
 
-    unsigned int words = bytes_to_move / 4u;
-    unsigned int tail = bytes_to_move % 4u;
-    asm volatile("cld; rep movsl"
-        : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
-    asm volatile("rep movsb"
-        : "+D"(dst), "+S"(src), "+c"(tail) : : "memory");
+    if (fb_back_ptr && fb_front_ptr && total_bytes <= fb_back_size) {
+        unsigned char* dst = fb_back_ptr;
+        unsigned char* src = fb_back_ptr + row_bytes;
+        unsigned int words = bytes_to_move / 4u;
+        unsigned int tail = bytes_to_move % 4u;
+        asm volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
+        asm volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(tail) : : "memory");
 
-    for (unsigned int c = 0; c < cols; c++) {
-        draw_cell_blank(c, rows - 1, current_bg);
+        if (fb_bpp == 32) {
+            uint32_t* clear_dst = (uint32_t*)(fb_back_ptr + bytes_to_move);
+            unsigned int clear_words = row_bytes / 4u;
+            asm volatile("cld; rep stosl" : "+D"(clear_dst), "+c"(clear_words) : "a"(current_bg) : "memory", "cc");
+        } else {
+            unsigned char* real_fb = fb_addr;
+            unsigned char* real_front = fb_front_ptr;
+            fb_addr = fb_back_ptr;
+            fb_front_ptr = 0;
+            for (unsigned int c = 0; c < cols; c++) {
+                draw_cell_blank(c, rows - 1, current_bg);
+            }
+            fb_addr = real_fb;
+            fb_front_ptr = real_front;
+        }
+
+        uint32_t* fb32 = (uint32_t*)fb_addr;
+        uint32_t* back32 = (uint32_t*)fb_back_ptr;
+        uint32_t* front32 = (uint32_t*)fb_front_ptr;
+        unsigned int total_words = total_bytes / 4u;
+
+        for (unsigned int i = 0; i < total_words; i++) {
+            uint32_t px = back32[i];
+            if (px != front32[i]) {
+                front32[i] = px;
+                fb32[i] = px;
+            }
+        }
+    } else {
+        unsigned char* dst = fb_addr;
+        unsigned char* src = fb_addr + row_bytes;
+        unsigned int words = bytes_to_move / 4u;
+        unsigned int tail = bytes_to_move % 4u;
+        asm volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
+        asm volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(tail) : : "memory");
+
+        for (unsigned int c = 0; c < cols; c++) {
+            draw_cell_blank(c, rows - 1, current_bg);
+        }
     }
 
     cursor_index -= cols;
@@ -352,20 +440,32 @@ static inline void clear_screen(unsigned char color)
             vga_mem[i] = (current_vga_attr << 8) | ' ';
         }
     } else {
-        for (unsigned int r = 0; r < rows; r++) {
-            for (unsigned int c = 0; c < cols; c++) {
-                draw_cell_blank(c, r, current_bg);
+        if (!fb_back_ptr || !fb_front_ptr) {
+            fb_attach_backbuffer();
+        }
+        if (fb_bpp == 32 && fb_back_ptr && fb_front_ptr) {
+            uint32_t* bdst = (uint32_t*)fb_back_ptr;
+            unsigned int words = fb_back_size / 4u;
+            asm volatile("cld; rep stosl" : "+D"(bdst), "+c"(words) : "a"(current_bg) : "memory", "cc");
+
+            uint32_t* fdst = (uint32_t*)fb_front_ptr;
+            words = fb_back_size / 4u;
+            asm volatile("cld; rep stosl" : "+D"(fdst), "+c"(words) : "a"(current_bg) : "memory", "cc");
+
+            unsigned char* dst = fb_addr;
+            unsigned char* src = fb_back_ptr;
+            words = fb_back_size / 4u;
+            asm volatile("cld; rep movsl" : "+D"(dst), "+S"(src), "+c"(words) : : "memory", "cc");
+        } else {
+            for (unsigned int r = 0; r < rows; r++) {
+                for (unsigned int c = 0; c < cols; c++) {
+                    draw_cell_blank(c, r, current_bg);
+                }
             }
         }
     }
 
     clear_screen_reset_cursor();
-}
-
-static inline void clear_screen_reset_cursor(void)
-{
-    cursor_index = 0;
-    vga_text_offset = 0;
 }
 
 static inline void fb_draw_cursor(void)
@@ -381,8 +481,13 @@ static inline void fb_draw_cursor(void)
         put_pixel(x + i, y, current_fg);
 }
 
-// void print_text(const char *t) {fb_print(t, VGA_WHITE);}
+static inline void clear_screen_reset_cursor(void)
+{
+    cursor_index = 0;
+    vga_text_offset = 0;
+}
 
+// void print_text(const char *t) {fb_print(t, VGA_WHITE);}
 static inline void sys_fb_blit(const uint32_t *buf, unsigned int w, unsigned int h) {
     if (!fb_addr || !buf || fb_bpp != 32) return;
     unsigned int ox = (fb_width > w) ? (fb_width - w) / 2 : 0;
